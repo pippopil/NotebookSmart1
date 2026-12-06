@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import type { User } from 'firebase/auth';
 import { Note, SyncStatus, ArchivedBudgetMonth, ArchivedShoppingTrip, SecurityConfig, NoteCategory, EventCategory } from './types';
 import {
   loadNotes,
@@ -27,11 +28,25 @@ import {
   isAutoLockExpired,
 } from './services/security';
 import {
-  getSyncRoomCode,
-  subscribeToRemoteNotes,
-  syncNoteToRemote,
-  deleteNoteFromRemote,
+  isFirebaseProvisioned,
+  getAutoSyncEnabled,
+  setAutoSyncEnabled,
+  getCurrentDeviceId,
+  setCurrentDeviceLabel,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuthState,
+  subscribeToUserCloudNotes,
+  queueAutoSyncNote,
+  syncNoteDeletionToCloud,
+  recordPendingLocalDeletion,
+  performManualFullSync,
+  updateUserAutoSyncPreference,
+  upsertCurrentDevice,
+  fetchConnectedDevices,
+  removeConnectedDevice,
 } from './services/firebase';
+import { mergeLocalAndRemoteNotes, sanitizeCloudId } from './utils/syncMerge';
 import {
   sendPushNotification,
   subscribeToInAppAlerts,
@@ -265,15 +280,275 @@ export default function App() {
   };
 
   const isOnline = useOnlineStatus();
-  const roomCode = getSyncRoomCode();
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [autoSyncEnabled, setAutoSyncEnabledState] = useState<boolean>(() => getAutoSyncEnabled());
+  const autoSyncEnabledRef = useRef<boolean>(autoSyncEnabled);
+  autoSyncEnabledRef.current = autoSyncEnabled;
+  const notesRef = useRef<Note[]>(notes);
+  notesRef.current = notes;
+  const globalAutoCalculateRef = useRef<boolean>(globalAutoCalculate);
+  globalAutoCalculateRef.current = globalAutoCalculate;
+  const isManualSyncRunningRef = useRef<boolean>(false);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
-    isConfigured: false,
+    isConfigured: isFirebaseProvisioned(),
     isConnected: false,
-    lastSyncedAt: Date.now(),
+    lastSyncedAt: 0,
     syncMethod: 'local',
-    roomCode,
+    authReady: false,
+    userUid: null,
+    userEmail: null,
+    userDisplayName: null,
+    userPhotoUrl: null,
+    autoSyncEnabled: getAutoSyncEnabled(),
+    isSyncing: false,
+    pendingChangesCount: 0,
+    lastSyncSummary: null,
+    lastSyncError: null,
+    connectedDevices: [],
+    currentDeviceId: getCurrentDeviceId(),
   });
+
+  const formatSyncErrorMessage = useCallback((err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('Quota exceeded')) {
+      return 'Достигнут дневной лимит бесплатной квоты облачной базы данных. Квота сбросится завтра (00:00 Pacific).';
+    }
+    if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) {
+      return 'Окно входа Google было закрыто до завершения авторизации.';
+    }
+    if (raw.includes('network-request-failed') || raw.includes('client is offline')) {
+      return 'Нет подключения к сети. Проверьте интернет и повторите попытку.';
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed?.error) {
+        return `Ошибка облачной синхронизации (${parsed.operationType || 'sync'}): ${parsed.error}`;
+      }
+    } catch {
+      // ignore non-JSON errors
+    }
+    return `Ошибка синхронизации: ${raw}`;
+  }, []);
+
+  const syncNoteChange = useCallback(
+    (note: Note) => {
+      if (!firebaseUser) return;
+      if (autoSyncEnabled && isOnline) {
+        queueAutoSyncNote(
+          firebaseUser,
+          note,
+          () => {
+            setSyncStatus((prev) => ({
+              ...prev,
+              isConnected: true,
+              lastSyncedAt: Date.now(),
+              lastSyncError: null,
+              lastSyncSummary: 'Автосинхронизация выполнена',
+            }));
+          },
+          (err) => {
+            setSyncStatus((prev) => ({
+              ...prev,
+              lastSyncError: formatSyncErrorMessage(err),
+            }));
+          }
+        );
+      } else {
+        setSyncStatus((prev) => ({
+          ...prev,
+          pendingChangesCount: (prev.pendingChangesCount || 0) + 1,
+        }));
+      }
+    },
+    [firebaseUser, autoSyncEnabled, isOnline, formatSyncErrorMessage]
+  );
+
+  const syncNoteDelete = useCallback(
+    (noteId: string) => {
+      const deletedAt = Date.now();
+      recordPendingLocalDeletion(noteId, deletedAt);
+      if (!firebaseUser) return;
+      if (autoSyncEnabled && isOnline) {
+        syncNoteDeletionToCloud(firebaseUser, noteId, deletedAt)
+          .then(() => {
+            setSyncStatus((prev) => ({
+              ...prev,
+              isConnected: true,
+              lastSyncedAt: Date.now(),
+              lastSyncError: null,
+            }));
+          })
+          .catch((err) => {
+            setSyncStatus((prev) => ({
+              ...prev,
+              lastSyncError: formatSyncErrorMessage(err),
+            }));
+          });
+      } else {
+        setSyncStatus((prev) => ({
+          ...prev,
+          pendingChangesCount: (prev.pendingChangesCount || 0) + 1,
+        }));
+      }
+    },
+    [firebaseUser, autoSyncEnabled, isOnline, formatSyncErrorMessage]
+  );
+
+  const runManualSyncForUser = useCallback(
+    async (user: User, modeOverride?: 'auto' | 'manual') => {
+      if (isManualSyncRunningRef.current) return;
+      isManualSyncRunningRef.current = true;
+      const effectiveMode = modeOverride ?? (autoSyncEnabledRef.current ? 'auto' : 'manual');
+
+      setSyncStatus((prev) => ({
+        ...prev,
+        isSyncing: true,
+        lastSyncError: null,
+      }));
+
+      try {
+        const report = await performManualFullSync(user, notesRef.current, effectiveMode);
+        const enrichedMerged = report.mergedNotes.map((n) =>
+          enrichNoteMetadata(n, globalAutoCalculateRef.current)
+        );
+        setNotes(enrichedMerged);
+        setSelectedNote((prevSel) => {
+          if (!prevSel) return null;
+          const updatedSel = enrichedMerged.find((n) => n.id === prevSel.id);
+          return updatedSel || null;
+        });
+
+        const summaryParts: string[] = [];
+        if (report.pushedCount > 0) summaryParts.push(`отправлено: ${report.pushedCount}`);
+        if (report.pulledCount > 0) summaryParts.push(`получено: ${report.pulledCount}`);
+        if (report.deletedCount > 0) summaryParts.push(`удалено: ${report.deletedCount}`);
+        const summary =
+          summaryParts.length > 0 ? `Готово (${summaryParts.join(', ')})` : 'Все устройства актуальны';
+
+        setSyncStatus((prev) => ({
+          ...prev,
+          isConfigured: true,
+          isConnected: true,
+          syncMethod: 'firebase',
+          isSyncing: false,
+          pendingChangesCount: 0,
+          lastSyncedAt: report.syncedAt,
+          lastSyncSummary: summary,
+          lastSyncError: null,
+          connectedDevices: report.devices,
+        }));
+      } catch (err) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          isSyncing: false,
+          lastSyncError: formatSyncErrorMessage(err),
+        }));
+      } finally {
+        isManualSyncRunningRef.current = false;
+      }
+    },
+    [formatSyncErrorMessage]
+  );
+
+  const handleManualSync = useCallback(async () => {
+    if (!firebaseUser) {
+      setActiveTab('sync');
+      return;
+    }
+    nativeHaptic('light');
+    await runManualSyncForUser(firebaseUser);
+  }, [firebaseUser, runManualSyncForUser]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setSyncStatus((prev) => ({ ...prev, lastSyncError: null }));
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setSyncStatus((prev) => ({
+        ...prev,
+        lastSyncError: formatSyncErrorMessage(err),
+      }));
+    }
+  }, [formatSyncErrorMessage]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOutUser();
+    } catch (err) {
+      setSyncStatus((prev) => ({
+        ...prev,
+        lastSyncError: formatSyncErrorMessage(err),
+      }));
+    }
+  }, [formatSyncErrorMessage]);
+
+  const handleToggleAutoSync = useCallback(
+    async (enabled: boolean) => {
+      nativeHaptic('light');
+      setAutoSyncEnabled(enabled);
+      setAutoSyncEnabledState(enabled);
+      setSyncStatus((prev) => ({
+        ...prev,
+        autoSyncEnabled: enabled,
+        lastSyncError: null,
+      }));
+      if (firebaseUser && isOnline) {
+        try {
+          await updateUserAutoSyncPreference(firebaseUser, enabled);
+          await upsertCurrentDevice(firebaseUser, enabled ? 'auto' : 'manual');
+          const devices = await fetchConnectedDevices(firebaseUser.uid);
+          setSyncStatus((prev) => ({ ...prev, connectedDevices: devices }));
+          if (enabled) {
+            await runManualSyncForUser(firebaseUser, 'auto');
+          }
+        } catch (err) {
+          setSyncStatus((prev) => ({
+            ...prev,
+            lastSyncError: formatSyncErrorMessage(err),
+          }));
+        }
+      }
+    },
+    [firebaseUser, isOnline, runManualSyncForUser, formatSyncErrorMessage]
+  );
+
+  const handleRenameDevice = useCallback(
+    async (newLabel: string) => {
+      setCurrentDeviceLabel(newLabel);
+      if (firebaseUser && isOnline) {
+        try {
+          await upsertCurrentDevice(firebaseUser, autoSyncEnabled ? 'auto' : 'manual');
+          const devices = await fetchConnectedDevices(firebaseUser.uid);
+          setSyncStatus((prev) => ({ ...prev, connectedDevices: devices }));
+        } catch (err) {
+          setSyncStatus((prev) => ({
+            ...prev,
+            lastSyncError: formatSyncErrorMessage(err),
+          }));
+        }
+      }
+    },
+    [firebaseUser, isOnline, autoSyncEnabled, formatSyncErrorMessage]
+  );
+
+  const handleRemoveDevice = useCallback(
+    async (deviceId: string) => {
+      if (!firebaseUser || !isOnline) return;
+      try {
+        await removeConnectedDevice(firebaseUser.uid, deviceId);
+        const devices = await fetchConnectedDevices(firebaseUser.uid);
+        setSyncStatus((prev) => ({ ...prev, connectedDevices: devices }));
+      } catch (err) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          lastSyncError: formatSyncErrorMessage(err),
+        }));
+      }
+    },
+    [firebaseUser, isOnline, formatSyncErrorMessage]
+  );
 
   // Auto-restore user notes from IndexedDB if localStorage was cleared during app update
   useEffect(() => {
@@ -340,7 +615,7 @@ export default function App() {
       setNotes((prev) => [enriched, ...prev]);
       setSelectedNote(enriched);
       setActiveTab('notes');
-      syncNoteToRemote(roomCode, enriched);
+      syncNoteChange(enriched);
     };
 
     const handleNativeAction = (action: string) => {
@@ -384,7 +659,7 @@ export default function App() {
       delete window.onNativeSharedContent;
       delete window.onNativeAction;
     };
-  }, [roomCode]);
+  }, [syncNoteChange]);
 
   // Periodic Reminder / Push Notification Dispatcher
   useEffect(() => {
@@ -461,45 +736,96 @@ export default function App() {
     };
   }, []);
 
-  // Firebase remote synchronization listener
+  // Firebase Auth state listener & initial full sync on sign-in
   useEffect(() => {
-    const unsub = subscribeToRemoteNotes(
-      roomCode,
-      (remoteNotes) => {
-        if (remoteNotes.length > 0) {
-          setNotes((prevNotes) => {
-            // Merge remote notes with local notes (remote wins if newer)
-            const map = new Map<string, Note>();
-            prevNotes.forEach((n) => map.set(n.id, n));
-            remoteNotes.forEach((rn) => {
-              const local = map.get(rn.id);
-              if (!local || rn.updatedAt >= local.updatedAt) {
-                map.set(rn.id, enrichNoteMetadata(rn, getGlobalAutoCalculate()));
-              }
-            });
-            return Array.from(map.values()).sort((a, b) => {
-              if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-              return b.updatedAt - a.updatedAt;
-            });
+    const unsub = subscribeToAuthState((user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          authReady: true,
+          isConnected: false,
+          syncMethod: 'local',
+          userUid: null,
+          userEmail: null,
+          userDisplayName: null,
+          userPhotoUrl: null,
+          isSyncing: false,
+          pendingChangesCount: 0,
+          lastSyncSummary: null,
+          connectedDevices: [],
+        }));
+        return;
+      }
+
+      setSyncStatus((prev) => ({
+        ...prev,
+        authReady: true,
+        isConfigured: true,
+        syncMethod: 'firebase',
+        userUid: user.uid,
+        userEmail: user.email,
+        userDisplayName: user.displayName,
+        userPhotoUrl: user.photoURL,
+        lastSyncError: null,
+      }));
+
+      // Reconcile local & cloud notes immediately upon login
+      void runManualSyncForUser(user);
+    });
+
+    return () => unsub();
+  }, [runManualSyncForUser]);
+
+  // Real-time Automatic Sync listener (strictly gated on authReady, signed-in user, autoSyncEnabled, and online)
+  const activeUid = firebaseUser?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !activeUid || !autoSyncEnabled || !isOnline) {
+      return;
+    }
+
+    const unsub = subscribeToUserCloudNotes(
+      firebaseUser,
+      (remoteRecords) => {
+        setNotes((prevNotes) => {
+          const mergeRes = mergeLocalAndRemoteNotes(prevNotes, remoteRecords, {});
+          if (mergeRes.pulledCount === 0 && mergeRes.deletedLocallyCount === 0) {
+            return prevNotes;
+          }
+          const enriched = mergeRes.mergedNotes.map((n) =>
+            enrichNoteMetadata(n, globalAutoCalculateRef.current)
+          );
+          setSelectedNote((prevSel) => {
+            if (!prevSel) return null;
+            const match = enriched.find((n) => n.id === prevSel.id);
+            if (!match) return null;
+            return match.updatedAt > prevSel.updatedAt ? match : prevSel;
           });
-          setSyncStatus((prev) => ({
-            ...prev,
-            isConnected: true,
-            isConfigured: true,
-            lastSyncedAt: Date.now(),
-          }));
-        }
+          return enriched;
+        });
+
+        setSyncStatus((prev) => ({
+          ...prev,
+          isConnected: true,
+          isConfigured: true,
+          syncMethod: 'firebase',
+          lastSyncedAt: Date.now(),
+          lastSyncError: null,
+        }));
       },
-      () => {
+      (err) => {
         setSyncStatus((prev) => ({
           ...prev,
           isConnected: false,
+          lastSyncError: formatSyncErrorMessage(err),
         }));
       }
     );
 
     return () => unsub();
-  }, [roomCode]);
+  }, [authReady, firebaseUser, activeUid, autoSyncEnabled, isOnline, formatSyncErrorMessage]);
 
   // Count pending shopping items
   // Count pending shopping items
@@ -628,7 +954,7 @@ export default function App() {
     const enriched = enrichNoteMetadata(newNote, globalAutoCalculate);
     setNotes((prev) => [enriched, ...prev]);
     setSelectedNote(enriched);
-    syncNoteToRemote(roomCode, enriched);
+    syncNoteChange(enriched);
     if (enriched.reminderEnabled && enriched.reminderDateTime) {
       const triggerTime = new Date(enriched.reminderDateTime).getTime();
       if (triggerTime > Date.now()) {
@@ -672,7 +998,7 @@ export default function App() {
     setNotes((prev) => [enriched, ...prev]);
     setAutoStartDictation(startImmediately);
     setSelectedNote(enriched);
-    syncNoteToRemote(roomCode, enriched);
+    syncNoteChange(enriched);
   };
 
   const handleApplyTemplate = (tpl: NoteTemplate) => {
@@ -692,7 +1018,7 @@ export default function App() {
     const enriched = enrichNoteMetadata(newNote, globalAutoCalculate);
     setNotes((prev) => [enriched, ...prev]);
     setSelectedNote(enriched);
-    syncNoteToRemote(roomCode, enriched);
+    syncNoteChange(enriched);
   };
 
   const handleToggleEventDone = (eventNote: Note) => {
@@ -707,7 +1033,7 @@ export default function App() {
   const handleUpdateNote = (updated: Note) => {
     const enriched = enrichNoteMetadata(updated, globalAutoCalculate);
     setNotes((prev) => prev.map((n) => (n.id === enriched.id ? enriched : n)));
-    syncNoteToRemote(roomCode, enriched);
+    syncNoteChange(enriched);
 
     // Sync native exact AlarmManager for reminders
     if (enriched.reminderEnabled && !enriched.reminderTriggered) {
@@ -738,7 +1064,7 @@ export default function App() {
 
   const handleDeleteNote = (id: string) => {
     setNotes((prev) => prev.filter((n) => n.id !== id));
-    deleteNoteFromRemote(roomCode, id);
+    syncNoteDelete(id);
     cancelNativeAlarm(id);
     if (selectedNote?.id === id) {
       setSelectedNote(null);
@@ -747,13 +1073,21 @@ export default function App() {
 
   const handleTogglePin = (noteId: string) => {
     triggerHaptic();
+    let changedNote: Note | null = null;
     setNotes((prev) => {
-      const updated = prev.map((n) => (n.id === noteId ? { ...n, isPinned: !n.isPinned } : n));
+      const updated = prev.map((n) => {
+        if (n.id !== noteId) return n;
+        changedNote = { ...n, isPinned: !n.isPinned, updatedAt: Date.now() };
+        return changedNote;
+      });
       return updated.sort((a, b) => {
         if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
         return b.updatedAt - a.updatedAt;
       });
     });
+    if (changedNote) {
+      syncNoteChange(changedNote);
+    }
   };
 
   const handleOpenNote = (note: Note) => {
@@ -821,13 +1155,23 @@ export default function App() {
     setArchivedBudgets((prev) => [newArchivedMonth, ...prev]);
 
     // Mark selected notes as archived so they don't clutter the active list
+    const nowTs = Date.now();
+    const archivedUpdates: Note[] = [];
     setNotes((prev) =>
-      prev.map((n) =>
-        selectedNoteIds.includes(n.id)
-          ? { ...n, isArchived: true, archivedMonth: monthName, archivedAt: Date.now() }
-          : n
-      )
+      prev.map((n) => {
+        if (!selectedNoteIds.includes(n.id)) return n;
+        const updatedNote: Note = {
+          ...n,
+          isArchived: true,
+          archivedMonth: monthName,
+          archivedAt: nowTs,
+          updatedAt: nowTs,
+        };
+        archivedUpdates.push(updatedNote);
+        return updatedNote;
+      })
     );
+    archivedUpdates.forEach((n) => syncNoteChange(n));
   };
 
   const handleArchiveCompletedShoppingNotes = () => {
@@ -863,20 +1207,32 @@ export default function App() {
     setArchivedShopping((prev) => [...newTrips, ...prev]);
 
     const idsToArchive = new Set(notesToArchive.map((n) => n.id));
+    const nowTs = Date.now();
+    const archivedUpdates: Note[] = [];
     setNotes((prev) =>
-      prev.map((n) =>
-        idsToArchive.has(n.id)
-          ? { ...n, isArchived: true, archivedAt: Date.now() }
-          : n
-      )
+      prev.map((n) => {
+        if (!idsToArchive.has(n.id)) return n;
+        const updatedNote: Note = {
+          ...n,
+          isArchived: true,
+          archivedAt: nowTs,
+          updatedAt: nowTs,
+        };
+        archivedUpdates.push(updatedNote);
+        return updatedNote;
+      })
     );
+    archivedUpdates.forEach((n) => syncNoteChange(n));
   };
 
   const handleRestoreNote = (restoredNote: Note) => {
-    const enriched = enrichNoteMetadata(restoredNote, globalAutoCalculate);
+    const enriched = enrichNoteMetadata(
+      { ...restoredNote, updatedAt: Date.now() },
+      globalAutoCalculate
+    );
     setNotes((prev) => [enriched, ...prev]);
     setSelectedNote(enriched);
-    syncNoteToRemote(roomCode, enriched);
+    syncNoteChange(enriched);
   };
 
   // Mobile swipe navigation: swiping horizontally returns to the main notes tab without minimizing app
@@ -944,6 +1300,7 @@ export default function App() {
         syncStatus={syncStatus}
         isOnline={isOnline}
         onOpenSync={() => setActiveTab('sync')}
+        onManualSync={handleManualSync}
         onOpenChangelog={() => setIsChangelogOpen(true)}
         onOpenTemplates={() => setIsTemplatesOpen(true)}
         onOpenSecurity={() => setIsSecurityModalOpen(true)}
@@ -1242,17 +1599,25 @@ export default function App() {
         {activeTab === 'sync' && (
           <SyncAndGitHubModal
             syncStatus={syncStatus}
+            isOnline={isOnline}
             notes={notes}
             onImportNotes={(imported) => {
-              setNotes(imported.map((n) => enrichNoteMetadata(n, globalAutoCalculate)));
-              saveNotes(imported);
+              const sanitized = imported.map((n) =>
+                enrichNoteMetadata(
+                  { ...n, id: sanitizeCloudId(n.id), updatedAt: Date.now() },
+                  globalAutoCalculate
+                )
+              );
+              setNotes(sanitized);
+              saveNotes(sanitized);
+              sanitized.forEach((n) => syncNoteChange(n));
             }}
-            onRefreshSync={() => {
-              setSyncStatus((prev) => ({
-                ...prev,
-                lastSyncedAt: Date.now(),
-              }));
-            }}
+            onSignInGoogle={handleSignInGoogle}
+            onSignOut={handleSignOut}
+            onManualSync={handleManualSync}
+            onToggleAutoSync={handleToggleAutoSync}
+            onRenameDevice={handleRenameDevice}
+            onRemoveDevice={handleRemoveDevice}
           />
         )}
 

@@ -1,28 +1,30 @@
 import React, { useState } from 'react';
-import { SyncStatus, FirebaseConfig, Note } from '../types';
-import {
-  getSavedFirebaseConfig,
-  saveFirebaseConfig,
-  getSyncRoomCode,
-  setSyncRoomCode,
-  initFirebase,
-} from '../services/firebase';
+import { SyncStatus, Note } from '../types';
+import { getCurrentDeviceLabel } from '../services/firebase';
 import {
   Cloud,
+  CloudOff,
   Check,
   Github,
-  QrCode,
   Smartphone,
+  Laptop,
+  Globe,
   Download,
   Upload,
   RefreshCw,
-  Copy,
   ExternalLink,
   Code,
   Layers,
   Sparkles,
   Calendar,
   Zap,
+  LogIn,
+  LogOut,
+  Trash2,
+  AlertCircle,
+  Clock,
+  WifiOff,
+  ShieldCheck,
 } from 'lucide-react';
 import { RELEASES_HISTORY, APP_VERSION } from '../version';
 import {
@@ -33,95 +35,137 @@ import {
 
 interface SyncAndGitHubModalProps {
   syncStatus: SyncStatus;
+  isOnline: boolean;
   notes: Note[];
   onImportNotes: (notes: Note[]) => void;
-  onRefreshSync: () => void;
+  onSignInGoogle: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onManualSync: () => Promise<void>;
+  onToggleAutoSync: (enabled: boolean) => Promise<void>;
+  onRenameDevice: (newLabel: string) => Promise<void>;
+  onRemoveDevice: (deviceId: string) => Promise<void>;
   onClose?: () => void;
 }
 
 export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
-  syncStatus: _syncStatus,
+  syncStatus,
+  isOnline,
   notes,
   onImportNotes,
-  onRefreshSync,
+  onSignInGoogle,
+  onSignOut,
+  onManualSync,
+  onToggleAutoSync,
+  onRenameDevice,
+  onRemoveDevice,
   onClose: _onClose,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'sync' | 'github' | 'releases' | 'backup'>('sync');
-  const [roomCode, setRoomCode] = useState<string>(getSyncRoomCode());
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [firebaseProject, setFirebaseProject] = useState(
-    getSavedFirebaseConfig()?.projectId || ''
-  );
-  const [firebaseApiKey, setFirebaseApiKey] = useState(
-    getSavedFirebaseConfig()?.apiKey || ''
-  );
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [deviceLabelInput, setDeviceLabelInput] = useState<string>(() => getCurrentDeviceLabel());
+  const [deviceSavedNotice, setDeviceSavedNotice] = useState<boolean>(false);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [modeBusy, setModeBusy] = useState<boolean>(false);
+  const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const handleSaveFirebase = () => {
-    if (!firebaseProject) return;
-    const cfg: FirebaseConfig = {
-      projectId: firebaseProject.trim(),
-      apiKey: firebaseApiKey.trim() || 'AIzaSyDemoKey',
-      authDomain: `${firebaseProject.trim()}.firebaseapp.com`,
-    };
-    saveFirebaseConfig(cfg);
-    initFirebase(cfg);
-    setSaveSuccess(true);
-    onRefreshSync();
-    setTimeout(() => setSaveSuccess(false), 3000);
+  const isSignedIn = Boolean(syncStatus.userUid);
+  const isAutoSync = syncStatus.autoSyncEnabled !== false;
+  const devices = syncStatus.connectedDevices || [];
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignInGoogle();
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
-  const handleUpdateRoom = (newCode: string) => {
-    setRoomCode(newCode);
-    setSyncRoomCode(newCode);
-    onRefreshSync();
+  const handleSignOutClick = async () => {
+    setAuthBusy(true);
+    try {
+      await onSignOut();
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
-  const handleCopyRoom = () => {
-    navigator.clipboard.writeText(roomCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+  const handleToggleAutoSyncClick = async () => {
+    setModeBusy(true);
+    try {
+      await onToggleAutoSync(!isAutoSync);
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
+  const handleSaveDeviceLabel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deviceLabelInput.trim()) return;
+    await onRenameDevice(deviceLabelInput.trim());
+    setDeviceSavedNotice(true);
+    setTimeout(() => setDeviceSavedNotice(false), 2200);
+  };
+
+  const formatSyncTime = (ts?: number) => {
+    if (!ts) return 'ещё не выполнялась';
+    try {
+      return new Date(ts).toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    } catch {
+      return 'недавно';
+    }
   };
 
   // Export JSON backup
   const handleExportJson = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(notes, null, 2));
+    const dataStr =
+      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(notes, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `notebook_smart_backup_${new Date().toISOString().slice(0, 10)}.json`);
+    downloadAnchor.setAttribute(
+      'download',
+      `notebook_smart_backup_${new Date().toISOString().slice(0, 10)}.json`
+    );
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    setBackupNotice({ type: 'ok', text: `Экспортировано заметок: ${notes.length}` });
+    setTimeout(() => setBackupNotice(null), 3500);
   };
 
   // Import JSON backup
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileReader = new FileReader();
-    if (e.target.files && e.target.files[0]) {
-      fileReader.readAsText(e.target.files[0], 'UTF-8');
-      fileReader.onload = (event) => {
-        try {
-          const parsed = JSON.parse(event.target?.result as string);
-          if (Array.isArray(parsed)) {
-            onImportNotes(parsed);
-            alert(`Успешно импортировано ${parsed.length} заметок!`);
-          }
-        } catch {
-          alert('Ошибка при чтении файла JSON');
-        }
-      };
+  const handleImportFile = (raw: string) => {
+    try {
+      const parsedManifest = parseOpenExportManifest(raw);
+      if (parsedManifest && parsedManifest.length > 0) {
+        onImportNotes(parsedManifest);
+        setBackupNotice({
+          type: 'ok',
+          text: `Успешно импортировано ${parsedManifest.length} заметок из manifest.json`,
+        });
+        setTimeout(() => setBackupNotice(null), 4000);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        onImportNotes(parsed);
+        setBackupNotice({
+          type: 'ok',
+          text: `Успешно импортировано ${parsed.length} заметок из JSON`,
+        });
+        setTimeout(() => setBackupNotice(null), 4000);
+      } else {
+        setBackupNotice({ type: 'err', text: 'Неподдерживаемый формат файла JSON' });
+      }
+    } catch {
+      setBackupNotice({ type: 'err', text: 'Ошибка при чтении файла JSON' });
     }
   };
-
-  // Generate web app pairing link
-  const pairingUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}?room=${encodeURIComponent(roomCode)}`
-    : `https://notebooksmart.app?room=${encodeURIComponent(roomCode)}`;
-
-  // SVG QR Code generator representation
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-    pairingUrl
-  )}&color=1c1917&bgcolor=ffffff`;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-4 pb-28 text-stone-900 dark:text-stone-100">
@@ -134,11 +178,11 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
                 <Cloud className="w-5 h-5" />
               </span>
               <h2 className="text-xl font-bold text-stone-900 dark:text-white tracking-tight">
-                Синхронизация & GitHub Actions
+                Синхронизация устройств
               </h2>
             </div>
             <p className="text-xs text-stone-600 dark:text-stone-400">
-              Синхронизация заметок через Firebase и сборка Android/PWA для pippopil/NotebookSmart
+              Автоматическая и ручная облачная синхронизация заметок между телефоном, планшетом и компьютером одного пользователя
             </p>
           </div>
 
@@ -146,7 +190,7 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
             href="https://github.com/pippopil/NotebookSmart"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-stone-800 hover:bg-amber-100/80 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-amber-200/80 dark:border-stone-700 text-xs font-semibold transition active:scale-95 shrink-0"
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-stone-800 hover:bg-amber-100/80 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-amber-200/80 dark:border-stone-700 text-xs font-semibold transition active:scale-95 shrink-0 self-start sm:self-auto"
           >
             <Github className="w-4 h-4 text-stone-900 dark:text-white" />
             <span>pippopil/NotebookSmart</span>
@@ -154,9 +198,10 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
           </a>
         </div>
 
-        {/* Tab switch */}
+        {/* Subtabs */}
         <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-amber-900/10 dark:border-stone-800">
           <button
+            type="button"
             onClick={() => setActiveSubTab('sync')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               activeSubTab === 'sync'
@@ -164,9 +209,21 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
                 : 'bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
             }`}
           >
-            ☁️ Firebase & Мульти-девайс
+            ☁️ Облако и устройства
           </button>
           <button
+            type="button"
+            onClick={() => setActiveSubTab('backup')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              activeSubTab === 'backup'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
+            }`}
+          >
+            💾 Резервная копия (JSON)
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveSubTab('github')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               activeSubTab === 'github'
@@ -177,6 +234,7 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
             🚀 GitHub Actions & Android
           </button>
           <button
+            type="button"
             onClick={() => setActiveSubTab('releases')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               activeSubTab === 'releases'
@@ -186,144 +244,339 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
           >
             📋 Релизы & Чейнджлог
           </button>
-          <button
-            onClick={() => setActiveSubTab('backup')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              activeSubTab === 'backup'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
-            }`}
-          >
-            💾 Резервная копия (JSON)
-          </button>
         </div>
       </div>
 
-      {/* SUBTAB 1: FIREBASE & MULTI-DEVICE SYNC */}
+      {/* SUBTAB 1: CLOUD ACCOUNT, AUTO & MANUAL SYNC, CONNECTED DEVICES */}
       {activeSubTab === 'sync' && (
         <div className="space-y-5">
-          {/* Room pairing card */}
+          {/* Offline Warning */}
+          {!isOnline && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 dark:border-amber-700/60 flex items-center gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                Нет подключения к интернету. Все изменения сохраняются локально и синхронизируются, как только сеть восстановится.
+              </span>
+            </div>
+          )}
+
+          {/* Account Card */}
           <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm">
-            <h3 className="font-bold text-base text-stone-900 dark:text-white mb-2 flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              <span>Быстрая связь устройств (Код комнаты)</span>
-            </h3>
-            <p className="text-xs text-stone-600 dark:text-stone-400 mb-4">
-              Откройте NotebookSmart на телефоне, планшете или ноутбуке с этим кодом — все заметки и списки покупок синхронизируются мгновенно!
-            </p>
-
-            <div className="flex flex-col sm:flex-row items-center gap-5 bg-amber-50/50 dark:bg-stone-950 p-4 rounded-2xl border border-amber-200/60 dark:border-stone-800">
-              {/* QR Code */}
-              <div className="p-2.5 bg-white rounded-2xl border border-stone-200 shadow-xs flex flex-col items-center shrink-0">
-                <img
-                  src={qrCodeUrl}
-                  alt="QR код для синхронизации"
-                  className="w-36 h-36 rounded-lg"
-                />
-                <span className="text-[10px] text-stone-600 mt-1.5 flex items-center gap-1 font-medium">
-                  <QrCode className="w-3 h-3 text-stone-500" />
-                  Сканируйте камерой телефона
-                </span>
-              </div>
-
-              {/* Room Code tools */}
-              <div className="flex-1 w-full space-y-3">
-                <div>
-                  <label className="text-[11px] text-stone-600 dark:text-stone-400 block mb-1 font-medium">
-                    Код синхронизации (Room ID):
-                  </label>
+            {!isSignedIn ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={roomCode}
-                      onChange={(e) => handleUpdateRoom(e.target.value)}
-                      className="bg-white dark:bg-stone-900 text-amber-800 dark:text-amber-400 font-mono text-base font-bold px-3 py-2 rounded-xl border border-amber-300 dark:border-stone-700 w-full focus:outline-none focus:border-amber-500 uppercase shadow-xs"
-                    />
-                    <button
-                      onClick={handleCopyRoom}
-                      className="p-2.5 rounded-xl bg-amber-100 dark:bg-stone-800 hover:bg-amber-200 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 transition shrink-0 cursor-pointer"
-                      title="Скопировать"
-                    >
-                      {copiedCode ? (
-                        <Check className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Copy className="w-5 h-5" />
-                      )}
-                    </button>
+                    <CloudOff className="w-5 h-5 text-stone-400" />
+                    <h3 className="font-bold text-base text-stone-900 dark:text-white">
+                      Вход в облачный аккаунт
+                    </h3>
+                  </div>
+                  <p className="text-xs text-stone-600 dark:text-stone-400 max-w-xl leading-relaxed">
+                    Войдите через Google на телефоне, планшете и компьютере с одним и тем же аккаунтом — ваши заметки, расчёты, покупки и события будут приватно синхронизироваться между всеми вашими устройствами.
+                  </p>
+                  <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium pt-0.5">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Личное защищённое хранилище — доступ только у вашего аккаунта</span>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <button
-                    onClick={() => {
-                      const newCode = `ROOM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-                      handleUpdateRoom(newCode);
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-300 text-xs font-semibold border border-amber-200 dark:border-stone-700 transition cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Сгенерировать новый код</span>
-                  </button>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={authBusy || !isOnline}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+                >
+                  {authBusy ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <LogIn className="w-4 h-4" />
+                  )}
+                  <span>{authBusy ? 'Вход...' : 'Войти через Google'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  {syncStatus.userPhotoUrl ? (
+                    <img
+                      src={syncStatus.userPhotoUrl}
+                      alt={syncStatus.userDisplayName || 'Аккаунт'}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-2xl border border-amber-300/60 dark:border-stone-700 object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-800 dark:text-amber-300 font-extrabold flex items-center justify-center shrink-0">
+                      {(syncStatus.userDisplayName || syncStatus.userEmail || 'U')
+                        .charAt(0)
+                        .toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-bold text-sm sm:text-base text-stone-900 dark:text-white truncate">
+                        {syncStatus.userDisplayName || 'Мой аккаунт'}
+                      </h3>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        <span>Подключено</span>
+                      </span>
+                    </div>
+                    {syncStatus.userEmail && (
+                      <p className="text-xs text-stone-500 dark:text-stone-400 truncate font-mono">
+                        {syncStatus.userEmail}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSignOutClick}
+                  disabled={authBusy}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-rose-100 dark:bg-stone-800 dark:hover:bg-rose-950/60 text-stone-700 hover:text-rose-700 dark:text-stone-300 dark:hover:text-rose-300 border border-stone-200 dark:border-stone-700 text-xs font-bold transition cursor-pointer shrink-0 self-start sm:self-auto"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Выйти</span>
+                </button>
+              </div>
+            )}
+
+            {syncStatus.lastSyncError && (
+              <div className="mt-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300/70 dark:border-rose-800/70 flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <span>{syncStatus.lastSyncError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Automatic & Manual Synchronization Controls */}
+          {isSignedIn && (
+            <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-base text-stone-900 dark:text-white flex items-center gap-2">
+                    <RefreshCw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                    <span>Режим и запуск синхронизации</span>
+                  </h3>
+                  <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
+                    Вы можете использовать мгновенную автоматическую синхронизацию или обновлять устройства вручную по нажатию кнопки
+                  </p>
+                </div>
+
+                {/* Manual Sync Trigger Button */}
+                <button
+                  type="button"
+                  onClick={onManualSync}
+                  disabled={!isOnline || syncStatus.isSyncing}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncStatus.isSyncing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {syncStatus.isSyncing ? 'Синхронизация...' : 'Синхронизировать сейчас'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Automatic vs Manual Mode Switch */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={modeBusy}
+                  onClick={() => {
+                    if (!isAutoSync) void handleToggleAutoSyncClick();
+                  }}
+                  className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+                    isAutoSync
+                      ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 shadow-2xs'
+                      : 'bg-stone-50 dark:bg-stone-950/60 border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="font-bold text-sm text-stone-900 dark:text-white flex items-center gap-1.5">
+                      <Zap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Автоматическая</span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        isAutoSync
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-stone-200 dark:bg-stone-800 text-stone-500'
+                      }`}
+                    >
+                      {isAutoSync ? 'Активна' : 'Выбрать'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                    Изменения автоматически отправляются в облако и мгновенно появляются на всех остальных ваших устройствах.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={modeBusy}
+                  onClick={() => {
+                    if (isAutoSync) void handleToggleAutoSyncClick();
+                  }}
+                  className={`text-left p-4 rounded-2xl border transition cursor-pointer ${
+                    !isAutoSync
+                      ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-400 dark:border-amber-700 shadow-2xs'
+                      : 'bg-stone-50 dark:bg-stone-950/60 border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="font-bold text-sm text-stone-900 dark:text-white flex items-center gap-1.5">
+                      <RefreshCw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>Ручная</span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        !isAutoSync
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-stone-200 dark:bg-stone-800 text-stone-500'
+                      }`}
+                    >
+                      {!isAutoSync ? 'Активна' : 'Выбрать'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
+                    Изменения копятся локально и обмениваются с другими устройствами только при нажатии «Синхронизировать сейчас».
+                  </p>
+                </button>
+              </div>
+
+              {/* Sync Telemetry Summary Strip */}
+              <div className="p-3.5 rounded-2xl bg-stone-50 dark:bg-stone-950/70 border border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 text-stone-700 dark:text-stone-300">
+                  <Clock className="w-4 h-4 text-stone-400 shrink-0" />
+                  <span>
+                    Последняя синхронизация:{' '}
+                    <strong className="font-mono text-stone-900 dark:text-white">
+                      {formatSyncTime(syncStatus.lastSyncedAt)}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(syncStatus.pendingChangesCount || 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-900 dark:text-amber-300 font-bold text-[11px]">
+                      Ожидают отправки: {syncStatus.pendingChangesCount}
+                    </span>
+                  )}
+                  {syncStatus.lastSyncSummary && (
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-semibold text-[11px]">
+                      {syncStatus.lastSyncSummary}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Firebase Custom Credentials configuration */}
-          <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm">
-            <h3 className="font-bold text-base text-stone-900 dark:text-white mb-2 flex items-center gap-2">
-              <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Параметры Firebase Firestore</span>
-            </h3>
-            <p className="text-xs text-stone-600 dark:text-stone-400 mb-4">
-              Вы можете подключить свой проект Firebase (Firebase Console → Project Settings).
-            </p>
-
-            <div className="space-y-3">
+          {/* Connected Devices Card */}
+          {isSignedIn && (
+            <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm space-y-4">
               <div>
-                <label className="text-[11px] text-stone-600 dark:text-stone-400 block mb-1">
-                  Firebase Project ID:
-                </label>
-                <input
-                  type="text"
-                  value={firebaseProject}
-                  onChange={(e) => setFirebaseProject(e.target.value)}
-                  placeholder="e.g. notebook-smart-demo"
-                  className="w-full bg-stone-50 dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-200 px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-800 focus:outline-none focus:border-amber-500"
-                />
+                <h3 className="font-bold text-base text-stone-900 dark:text-white flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>Ваши синхронизированные устройства ({devices.length})</span>
+                </h3>
+                <p className="text-xs text-stone-600 dark:text-stone-400 mt-0.5">
+                  Откройте приложение на другом устройстве и войдите в тот же аккаунт Google — оно автоматически появится в этом списке.
+                </p>
               </div>
 
-              <div>
-                <label className="text-[11px] text-stone-600 dark:text-stone-400 block mb-1">
-                  Firebase Web API Key:
-                </label>
+              {/* Rename current device */}
+              <form
+                onSubmit={handleSaveDeviceLabel}
+                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+              >
                 <input
                   type="text"
-                  value={firebaseApiKey}
-                  onChange={(e) => setFirebaseApiKey(e.target.value)}
-                  placeholder="e.g. AIzaSy..."
-                  className="w-full bg-stone-50 dark:bg-stone-950 text-xs text-stone-900 dark:text-stone-200 px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-800 focus:outline-none focus:border-amber-500 font-mono"
+                  value={deviceLabelInput}
+                  onChange={(e) => setDeviceLabelInput(e.target.value)}
+                  maxLength={80}
+                  placeholder="Название этого устройства (например: Рабочий ноутбук)"
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:border-amber-500"
                 />
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
                 <button
-                  onClick={handleSaveFirebase}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs transition active:scale-95 cursor-pointer"
+                  type="submit"
+                  disabled={!deviceLabelInput.trim() || !isOnline}
+                  className="px-3.5 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 dark:bg-stone-800 dark:hover:bg-stone-700 disabled:opacity-50 text-stone-900 dark:text-stone-100 text-xs font-bold transition cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5"
                 >
-                  <Check className="w-4 h-4" />
-                  <span>Сохранить и подключить</span>
+                  {deviceSavedNotice ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Сохранено</span>
+                    </>
+                  ) : (
+                    <span>Сохранить имя</span>
+                  )}
                 </button>
+              </form>
 
-                {saveSuccess && (
-                  <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                    <Check className="w-3.5 h-3.5" />
-                    Настройки сохранены!
-                  </span>
-                )}
-              </div>
+              {devices.length === 0 ? (
+                <p className="text-xs text-stone-500 dark:text-stone-400 text-center py-4 bg-stone-50/70 dark:bg-stone-950/50 rounded-2xl border border-dashed border-stone-200 dark:border-stone-800">
+                  Нажмите «Синхронизировать сейчас», чтобы зарегистрировать текущее устройство в облаке.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {devices.map((dev) => {
+                    const DevIcon =
+                      dev.platform === 'android' || dev.platform === 'ios'
+                        ? Smartphone
+                        : dev.platform === 'desktop'
+                        ? Laptop
+                        : Globe;
+                    return (
+                      <div
+                        key={dev.id}
+                        className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                          dev.isCurrentDevice
+                            ? 'bg-amber-50/70 dark:bg-stone-950 border-amber-300/70 dark:border-amber-700/50'
+                            : 'bg-stone-50/80 dark:bg-stone-950/60 border-stone-200 dark:border-stone-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2 rounded-xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 text-amber-700 dark:text-amber-400 shrink-0">
+                            <DevIcon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-stone-900 dark:text-white truncate">
+                                {dev.label}
+                              </span>
+                              {dev.isCurrentDevice && (
+                                <span className="px-1.5 py-0.2 rounded-md bg-amber-500/20 text-amber-900 dark:text-amber-300 text-[10px] font-bold">
+                                  Это устройство
+                                </span>
+                              )}
+                              <span className="px-1.5 py-0.2 rounded-md bg-stone-200/80 dark:bg-stone-800 text-stone-700 dark:text-stone-300 text-[10px] font-semibold">
+                                {dev.syncMode === 'auto' ? 'Авто' : 'Ручная'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono mt-0.5">
+                              Синхронизация: {formatSyncTime(dev.lastSyncAt)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {!dev.isCurrentDevice && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveDevice(dev.id)}
+                            title="Удалить устройство из списка"
+                            className="p-1.5 rounded-xl text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -421,7 +674,7 @@ jobs:
         </div>
       )}
 
-      {/* SUBTAB: RELEASES & CHANGELOG */}
+      {/* SUBTAB 3: RELEASES & CHANGELOG */}
       {activeSubTab === 'releases' && (
         <div className="space-y-4">
           <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm">
@@ -484,7 +737,6 @@ jobs:
                     {rel.title}
                   </h4>
 
-                  {/* Highlights */}
                   <div className="space-y-1 mb-3">
                     {rel.highlights.map((h, i) => (
                       <div key={i} className="flex items-start gap-1.5 text-xs text-stone-700 dark:text-stone-200">
@@ -494,7 +746,6 @@ jobs:
                     ))}
                   </div>
 
-                  {/* Categories */}
                   <div className="pt-2 border-t border-stone-200 dark:border-stone-800/80 space-y-2">
                     {rel.categories.map((cat, idx) => (
                       <div key={idx} className="text-xs">
@@ -517,7 +768,7 @@ jobs:
         </div>
       )}
 
-      {/* SUBTAB 3: BACKUP & RESTORE */}
+      {/* SUBTAB 4: BACKUP & RESTORE */}
       {activeSubTab === 'backup' && (
         <div className="bg-white dark:bg-stone-900 border border-amber-900/10 dark:border-stone-800 rounded-3xl p-5 shadow-sm">
           <h3 className="font-bold text-base text-stone-900 dark:text-white mb-2 flex items-center gap-2">
@@ -527,6 +778,23 @@ jobs:
           <p className="text-xs text-stone-600 dark:text-stone-400 mb-4">
             Выгрузите все свои умные заметки, расчеты оплат и списки покупок в файл JSON или восстановите их на новом устройстве.
           </p>
+
+          {backupNotice && (
+            <div
+              className={`mb-4 p-3 rounded-2xl text-xs font-semibold flex items-center gap-2 ${
+                backupNotice.type === 'ok'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+              }`}
+            >
+              {backupNotice.type === 'ok' ? (
+                <Check className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{backupNotice.text}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="bg-stone-50 dark:bg-stone-950 p-4 rounded-2xl border border-stone-200 dark:border-stone-800 flex flex-col justify-between gap-2.5">
@@ -586,15 +854,10 @@ jobs:
                     if (!file) return;
                     const reader = new FileReader();
                     reader.onload = (ev) => {
-                      const raw = String(ev.target?.result || '');
-                      const parsed = parseOpenExportManifest(raw);
-                      if (parsed && parsed.length > 0) {
-                        onImportNotes(parsed);
-                      } else {
-                        handleImportFile(e);
-                      }
+                      handleImportFile(String(ev.target?.result || ''));
                     };
-                    reader.readAsText(file);
+                    reader.readAsText(file, 'UTF-8');
+                    e.target.value = '';
                   }}
                   className="hidden"
                 />

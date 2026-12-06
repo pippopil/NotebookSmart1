@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "UserSyncProfile": {
+      "title": "UserSyncProfile",
+      "description": "Private synchronization preferences and device state for an authenticated user (no PII stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this sync profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display label shown in multi-device sync UI.",
+          "maxLength": 120
+        },
+        "autoSyncEnabled": {
+          "type": "boolean",
+          "description": "Whether real-time automatic synchronization is enabled for the user."
+        },
+        "lastDeviceLabel": {
+          "type": "string",
+          "description": "Human-readable label of the most recently synced device.",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sync profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sync profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "autoSyncEnabled",
+        "lastDeviceLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedNote": {
+      "title": "SyncedNote",
+      "description": "User note synchronized across devices, including regular notes, budgets, shopping lists, events, and soft-delete tombstones.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable note document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this note.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title.",
+          "maxLength": 300
+        },
+        "content": {
+          "type": "string",
+          "description": "Note body text including calculations or shopping checklist items.",
+          "maxLength": 100000
+        },
+        "category": {
+          "type": "string",
+          "description": "Note category.",
+          "enum": [
+            "note",
+            "shopping",
+            "event",
+            "payment",
+            "general",
+            "budget",
+            "calculation"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of custom hashtags (max 25 tags, each max 60 chars)."
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned."
+        },
+        "isArchived": {
+          "type": "boolean",
+          "description": "Whether the note is archived."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Soft-delete tombstone flag so offline/manual devices propagate deletions."
+        },
+        "clientCreatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when the note was originally created on client."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when the note was last modified on client."
+        },
+        "color": {
+          "type": "string",
+          "description": "Accent color hex string.",
+          "maxLength": 32
+        },
+        "paperStyle": {
+          "type": "string",
+          "description": "Notebook paper background style.",
+          "enum": [
+            "grid",
+            "dark-grid",
+            "lines",
+            "plain",
+            "kraft",
+            "dots"
+          ]
+        },
+        "eventDate": {
+          "type": "string",
+          "description": "Optional ISO date string YYYY-MM-DD for calendar events.",
+          "maxLength": 20
+        },
+        "eventTime": {
+          "type": "string",
+          "description": "Optional HH:MM time string for calendar events.",
+          "maxLength": 10
+        },
+        "eventCategory": {
+          "type": "string",
+          "description": "Event subcategory.",
+          "enum": [
+            "meeting",
+            "deadline",
+            "holiday",
+            "birthday",
+            "trip",
+            "task"
+          ]
+        },
+        "isEventDone": {
+          "type": "boolean",
+          "description": "Whether an event is marked done."
+        },
+        "reminderEnabled": {
+          "type": "boolean",
+          "description": "Whether push reminder is enabled."
+        },
+        "reminderDateTime": {
+          "type": "string",
+          "description": "Optional ISO date-time string for reminders.",
+          "maxLength": 40
+        },
+        "reminderTriggered": {
+          "type": "boolean",
+          "description": "Whether the reminder has already fired."
+        },
+        "autoCalculate": {
+          "type": "boolean",
+          "description": "Per-note smart calculation toggle."
+        },
+        "archivedMonth": {
+          "type": "string",
+          "description": "Archived month label.",
+          "maxLength": 40
+        },
+        "archivedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when archived."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Detected currency symbol.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note doc was first created in Firestore."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when note doc was last updated in Firestore."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "content",
+        "category",
+        "tags",
+        "isPinned",
+        "isArchived",
+        "isDeleted",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedDevice": {
+      "title": "SyncedDevice",
+      "description": "Registered device entry for tracking multi-device synchronization status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable client device ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this device record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Friendly device name (e.g., Chrome on Android, Safari on Mac).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "platform": {
+          "type": "string",
+          "description": "Device platform category.",
+          "enum": [
+            "android",
+            "ios",
+            "desktop",
+            "web"
+          ]
+        },
+        "syncMode": {
+          "type": "string",
+          "description": "Current sync mode active on this device.",
+          "enum": [
+            "auto",
+            "manual"
+          ]
+        },
+        "lastSyncAt": {
+          "type": "number",
+          "description": "Epoch milliseconds of the last sync performed by this device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device heartbeat last ran."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "label",
+        "platform",
+        "syncMode",
+        "lastSyncAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSyncProfile"
+      },
+      "description": "Private user sync profile and auto-sync preference document."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/SyncedNote"
+      },
+      "description": "User's private notes collection synchronized automatically and manually across devices."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/SyncedDevice"
+      },
+      "description": "User's connected devices list for multi-device synchronization visibility."
+    }
+  }
+}

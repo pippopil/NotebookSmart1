@@ -259,12 +259,33 @@ export interface FirebaseConfig {
   appId?: string;
 }
 
+export interface SyncedDeviceInfo {
+  id: string;
+  label: string;
+  platform: 'android' | 'ios' | 'desktop' | 'web';
+  syncMode: 'auto' | 'manual';
+  lastSyncAt: number;
+  isCurrentDevice?: boolean;
+}
+
 export interface SyncStatus {
   isConfigured: boolean;
   isConnected: boolean;
   lastSyncedAt: number;
   syncMethod: 'firebase' | 'local';
   roomCode?: string;
+  authReady?: boolean;
+  userUid?: string | null;
+  userEmail?: string | null;
+  userDisplayName?: string | null;
+  userPhotoUrl?: string | null;
+  autoSyncEnabled?: boolean;
+  isSyncing?: boolean;
+  pendingChangesCount?: number;
+  lastSyncSummary?: string | null;
+  lastSyncError?: string | null;
+  connectedDevices?: SyncedDeviceInfo[];
+  currentDeviceId?: string;
 }
 
 export interface SecurityConfig {

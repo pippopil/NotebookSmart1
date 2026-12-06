@@ -12,6 +12,7 @@ interface HeaderProps {
   syncStatus: SyncStatus;
   isOnline: boolean;
   onOpenSync: () => void;
+  onManualSync?: () => void;
   onOpenSettings?: () => void;
   onOpenChangelog?: () => void;
   onOpenTemplates?: () => void;
@@ -27,6 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
   syncStatus,
   isOnline,
   onOpenSync,
+  onManualSync,
   onOpenSettings,
   onOpenChangelog,
   onOpenTemplates,
@@ -59,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={handleTriggerUpdate}
               disabled={isUpdatingApp}
-              className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-850 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
+              className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
               title="Проверить и обновить приложение прямо сейчас без переустановки"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ${isUpdatingApp ? 'animate-spin' : ''}`} />
@@ -74,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
           {onOpenSettings && (
             <button
               onClick={onOpenSettings}
-              className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-850 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer flex items-center justify-center"
+              className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer flex items-center justify-center"
               title="Настройки приложения (выбор часового пояса МСК / локальный)"
             >
               <Settings className="w-4 h-4 text-purple-600 dark:text-purple-400" />
@@ -135,27 +137,67 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Sync status button */}
+          {/* Quick Manual Sync trigger when user is signed in */}
+          {syncStatus.userUid && onManualSync && (
+            <button
+              type="button"
+              onClick={onManualSync}
+              disabled={!isOnline || syncStatus.isSyncing}
+              className="relative p-1.5 rounded-xl bg-stone-100 hover:bg-amber-100 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 transition active:scale-95 cursor-pointer disabled:opacity-50"
+              title={
+                syncStatus.isSyncing
+                  ? 'Выполняется синхронизация...'
+                  : (syncStatus.pendingChangesCount || 0) > 0
+                  ? `Ручная синхронизация (неотправленных изменений: ${syncStatus.pendingChangesCount})`
+                  : 'Синхронизировать заметки вручную сейчас'
+              }
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-amber-600 dark:text-amber-400 ${
+                  syncStatus.isSyncing ? 'animate-spin' : ''
+                }`}
+              />
+              {(syncStatus.pendingChangesCount || 0) > 0 && !syncStatus.isSyncing && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-[#fcfaf7] dark:ring-[#161412]" />
+              )}
+            </button>
+          )}
+
+          {/* Cloud Sync status & account button */}
           <button
+            type="button"
             onClick={onOpenSync}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 hover:bg-stone-200/80 dark:bg-stone-850 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 text-xs font-medium transition active:scale-95"
-            title="Синхронизация Firebase & GitHub Actions"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 hover:bg-stone-200/80 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 text-xs font-medium transition active:scale-95 cursor-pointer"
+            title={
+              syncStatus.userUid
+                ? syncStatus.autoSyncEnabled
+                  ? `Автосинхронизация активна (${syncStatus.userEmail || 'аккаунт'})`
+                  : `Ручная синхронизация (${syncStatus.userEmail || 'аккаунт'})`
+                : 'Войдите в аккаунт для синхронизации между устройствами'
+            }
           >
-            {syncStatus.isConnected ? (
-              <>
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-[11px] text-emerald-700 dark:text-emerald-300 hidden sm:inline">Синхрон</span>
-              </>
-            ) : syncStatus.isConfigured ? (
+            {syncStatus.isSyncing ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 animate-spin" />
-                <span className="text-[11px] text-amber-700 dark:text-amber-300 hidden sm:inline">Подключение</span>
+                <span className="text-[11px] text-amber-700 dark:text-amber-300 hidden sm:inline">Синхр...</span>
+              </>
+            ) : syncStatus.userUid && syncStatus.autoSyncEnabled && syncStatus.isConnected ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-300 hidden sm:inline font-semibold">Авто</span>
+              </>
+            ) : syncStatus.userUid ? (
+              <>
+                <Cloud className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span className="text-[11px] text-amber-700 dark:text-amber-300 hidden sm:inline font-semibold">
+                  {syncStatus.autoSyncEnabled ? 'Облако' : 'Ручная'}
+                </span>
               </>
             ) : (
               <>
                 <CloudOff className="w-3.5 h-3.5 text-stone-400" />
-                <span className="text-[11px] text-stone-500 dark:text-stone-400 hidden sm:inline">Firebase</span>
+                <span className="text-[11px] text-stone-600 dark:text-stone-400 hidden sm:inline">Войти</span>
               </>
             )}
           </button>
