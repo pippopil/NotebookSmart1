@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { NoteCategory, PaperStyleType } from '../types';
+import { STARTER_SHOPPING_CONTENT } from '../utils/shoppingParser';
 import {
   X,
   Sparkles,
@@ -63,6 +64,17 @@ export const EVERYDAY_TEMPLATES: NoteTemplate[] = [
     iconColor: 'text-stone-700 dark:text-stone-300',
     iconBg: 'bg-stone-100 dark:bg-stone-800',
     content: '',
+  },
+  {
+    id: 'tpl-shopping-quick',
+    title: 'Список покупок (зелёные кружки)',
+    category: 'shopping',
+    paperStyle: 'grid',
+    description: 'Быстрый список товаров: нажмите зелёный кружок → станет красным и зачеркнётся',
+    icon: ShoppingCart,
+    iconColor: 'text-emerald-700 dark:text-emerald-300',
+    iconBg: 'bg-emerald-100 dark:bg-emerald-500/20',
+    content: STARTER_SHOPPING_CONTENT,
   },
   {
     id: 'tpl-budget-monthly',

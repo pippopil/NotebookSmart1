@@ -4,6 +4,7 @@ import { PhysicalStoresMap } from './PhysicalStoresMap';
 import {
   extractShoppingItems,
   formatShoppingListForSharing,
+  toggleChecklistLineAtIndex,
 } from '../utils/shoppingParser';
 import {
   getNearbyStores,
@@ -100,40 +101,25 @@ export const ShoppingView: React.FC<ShoppingViewProps> = ({
     }
   };
 
-  // Toggle item completed status
+  // Toggle item completed status (supports -, *, +, •, and bare [ ] / [x])
   const handleToggleItem = (item: ShoppingItem) => {
     if (!currentNote || !onUpdateNote || typeof item.lineIndex !== 'number') return;
     triggerHaptic();
 
-    const lines = currentNote.content.split('\n');
-    const targetLine = lines[item.lineIndex];
+    const toggled = toggleChecklistLineAtIndex(currentNote.content, item.lineIndex);
+    if (!toggled) return;
 
-    if (!targetLine) return;
-
-    let updatedLine = targetLine;
-    if (item.isCompleted) {
-      // Uncheck
-      updatedLine = targetLine.replace(/^(\s*[-*+]\s*\[)x(\])/i, '$1 $2');
-    } else {
-      // Check
-      updatedLine = targetLine.replace(/^(\s*[-*+]\s*\[)\s*(\])/i, '$1x$2');
-
-      // Trigger confetti if all items are completed
-      if (completedCount + 1 === totalCount && totalCount > 0) {
-        confetti({
-          particleCount: 80,
-          spread: 60,
-          origin: { y: 0.6 },
-        });
-      }
+    if (toggled.nextCompleted && completedCount + 1 === totalCount && totalCount > 0) {
+      confetti({
+        particleCount: 80,
+        spread: 60,
+        origin: { y: 0.6 },
+      });
     }
-
-    lines[item.lineIndex] = updatedLine;
-    const updatedContent = lines.join('\n');
 
     onUpdateNote({
       ...currentNote,
-      content: updatedContent,
+      content: toggled.content,
       updatedAt: Date.now(),
     });
   };
@@ -414,29 +400,55 @@ export const ShoppingView: React.FC<ShoppingViewProps> = ({
               <div
                 key={item.id}
                 onClick={() => handleToggleItem(item)}
-                className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 active:scale-[0.99] ${
                   item.isCompleted
-                    ? 'bg-stone-50/70 dark:bg-stone-900/40 text-stone-400 dark:text-stone-500 border-stone-200 dark:border-stone-800/40'
-                    : 'bg-stone-50/90 hover:bg-stone-100 dark:bg-stone-850/70 dark:hover:bg-stone-800 text-stone-900 dark:text-white border-stone-200 dark:border-stone-700/60 shadow-2xs'
+                    ? 'bg-rose-50/40 dark:bg-rose-950/20 text-stone-400 dark:text-stone-500 border-rose-200/70 dark:border-rose-900/40'
+                    : 'bg-stone-50/90 hover:bg-emerald-50/50 dark:bg-stone-800/70 dark:hover:bg-stone-800 text-stone-900 dark:text-white border-stone-200 dark:border-stone-700/60 shadow-2xs'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
-                    className="text-emerald-600 dark:text-emerald-400 shrink-0 cursor-pointer p-0.5"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleItem(item);
+                    }}
+                    aria-label={
+                      item.isCompleted
+                        ? `Вернуть «${item.name}» в список покупок`
+                        : `Отметить «${item.name}» как купленное`
+                    }
+                    title={
+                      item.isCompleted
+                        ? 'Куплено (красный) — нажмите, чтобы вернуть'
+                        : 'Не куплено (зелёный) — нажмите, когда купите'
+                    }
+                    className={`w-10 h-10 -my-1 -ml-1 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 ${
+                      item.isCompleted
+                        ? 'focus-visible:ring-rose-500'
+                        : 'focus-visible:ring-emerald-500'
+                    }`}
                   >
-                    {item.isCompleted ? (
-                      <CheckCircle2 className="w-5 h-5 fill-emerald-500/20 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Circle className="w-5 h-5 text-stone-300 dark:text-stone-600 hover:text-emerald-500" />
-                    )}
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-150 shadow-sm ${
+                        item.isCompleted
+                          ? 'bg-rose-500 hover:bg-rose-600 border-2 border-rose-200 dark:border-rose-300/70 text-white'
+                          : 'bg-emerald-500 hover:bg-emerald-600 border-2 border-emerald-200 dark:border-emerald-300/70 text-white'
+                      }`}
+                    >
+                      {item.isCompleted ? (
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      ) : (
+                        <span className="w-2 h-2 rounded-full bg-white/85" />
+                      )}
+                    </span>
                   </button>
 
-                  <div className="truncate">
+                  <div className="min-w-0">
                     <span
-                      className={`text-sm font-semibold truncate block ${
+                      className={`text-sm font-semibold truncate block transition-colors ${
                         item.isCompleted
-                          ? 'line-through text-stone-400 dark:text-stone-500'
+                          ? 'line-through decoration-rose-500/70 decoration-[1.5px] text-stone-400 dark:text-stone-500'
                           : 'text-stone-900 dark:text-stone-100'
                       } ${shoppingMode ? 'text-base font-bold' : ''}`}
                     >
@@ -444,15 +456,21 @@ export const ShoppingView: React.FC<ShoppingViewProps> = ({
                     </span>
 
                     {item.quantity && (
-                      <span className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">
+                      <span className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums">
                         Количество: {item.quantity} {item.unit || 'шт'}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="shrink-0 text-xs font-semibold text-stone-400">
-                  {item.isCompleted ? '✓ Куплено' : 'К покупке'}
+                <div
+                  className={`shrink-0 text-xs font-semibold whitespace-nowrap ${
+                    item.isCompleted
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {item.isCompleted ? 'Куплено' : 'К покупке'}
                 </div>
               </div>
             ))}

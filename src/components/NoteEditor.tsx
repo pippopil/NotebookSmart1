@@ -1,7 +1,17 @@
 import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { Note, NoteCategory, PaperStyleType, EventCategory, EVENT_CATEGORY_CONFIG, EVENT_CATEGORIES_LIST } from '../types';
 import { analyzeNote, formatMoney } from '../utils/mathEngine';
-import { extractShoppingItems } from '../utils/shoppingParser';
+import {
+  extractShoppingItems,
+  parseChecklistLine,
+  toggleChecklistLineAtIndex,
+  appendShoppingItemLine,
+  STARTER_SHOPPING_CONTENT,
+} from '../utils/shoppingParser';
+import {
+  renderLiveBackdropLineHtml,
+  renderPreviewLineHtml,
+} from '../utils/noteHighlight';
 import {
   detectSmartCategory,
   SmartSuggestedCategory,
@@ -333,6 +343,129 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   );
   const shoppingItems = useMemo(() => extractShoppingItems(content), [content]);
   const rawLines = useMemo(() => content.split('\n'), [content]);
+  const checklistLinesMeta = useMemo(
+    () => rawLines.map((line) => parseChecklistLine(line)),
+    [rawLines]
+  );
+  const hasChecklistLines = useMemo(
+    () => checklistLinesMeta.some(Boolean),
+    [checklistLinesMeta]
+  );
+  const completedChecklistCount = useMemo(
+    () => checklistLinesMeta.filter((item) => item?.isCompleted).length,
+    [checklistLinesMeta]
+  );
+  const totalChecklistCount = useMemo(
+    () => checklistLinesMeta.filter(Boolean).length,
+    [checklistLinesMeta]
+  );
+
+  // Toggle green <-> red circle button on any checklist line directly in editor or preview
+  const handleToggleChecklistLine = useCallback(
+    (lineIdx: number) => {
+      const toggled = toggleChecklistLineAtIndex(content, lineIdx);
+      if (!toggled) return;
+      triggerHaptic(toggled.nextCompleted ? 18 : 10);
+      setContent(toggled.content);
+      if (toggled.nextCompleted) {
+        setCopiedText('Куплено');
+      } else {
+        setCopiedText('Снова к покупке');
+      }
+      setTimeout(() => setCopiedText(null), 1300);
+    },
+    [content]
+  );
+
+  // Quick-add a new shopping item line with a green circle button
+  const handleAddShoppingItem = useCallback(() => {
+    triggerHaptic(12);
+    const nextContent = appendShoppingItemLine(content, '');
+    setContent(nextContent);
+    if (category === 'note') {
+      setCategory('shopping');
+    }
+    setIsPreviewMode(false);
+    setTimeout(() => {
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.focus();
+        const endPos = nextContent.length;
+        ta.setSelectionRange(endPos, endPos);
+      }
+    }, 20);
+  }, [content, category]);
+
+  // Apply quick starter template inside a brand-new blank note
+  const handleApplyStarterTemplate = useCallback(
+    (target: 'note' | 'shopping' | 'payment' | 'event') => {
+      triggerHaptic(15);
+      if (target === 'shopping') {
+        setCategory('shopping');
+        setTitle((prev) => prev.trim() ? prev : 'Список покупок');
+        setContent(STARTER_SHOPPING_CONTENT);
+        setIsPreviewMode(false);
+        return;
+      }
+      if (target === 'payment') {
+        setCategory('payment');
+        setTitle((prev) => prev.trim() ? prev : 'Бюджет и расходы');
+        setContent(
+          `Учет финансов:\n\n=== Доходы ===\n+ Зарплата: 95 000 руб\n\n=== Расходы ===\n- Аренда: 35 000 руб\n- Продукты: 18 500\n\nОстаток в итоге:`
+        );
+        return;
+      }
+      if (target === 'event') {
+        setCategory('event');
+        setTitle((prev) => prev.trim() ? prev : 'Новое событие');
+        setContent(`План события:\n14:00 — Встреча\n- [ ] Подготовить материалы`);
+        return;
+      }
+      setCategory('note');
+      setTimeout(() => textareaRef.current?.focus(), 20);
+    },
+    []
+  );
+
+  // Auto-continue shopping checklist on Enter (and clear empty "- [ ] " line on Enter)
+  const handleTextareaKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const ta = e.currentTarget;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      if (start !== end) return;
+
+      const value = ta.value;
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const lineEndIdx = value.indexOf('\n', start);
+      const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+      const currentLine = value.slice(lineStart, lineEnd);
+      const parsed = parseChecklistLine(currentLine);
+      if (!parsed) return;
+
+      e.preventDefault();
+      // If user presses Enter on an empty checklist line, remove the marker to exit the list
+      if (!parsed.text.trim()) {
+        const nextContent = value.slice(0, lineStart) + value.slice(lineEnd);
+        setContent(nextContent);
+        setTimeout(() => {
+          ta.setSelectionRange(lineStart, lineStart);
+        }, 0);
+        return;
+      }
+
+      const bullet = parsed.bullet || '- ';
+      const insert = `\n${parsed.leadingIndent}${bullet}[ ] `;
+      const nextContent = value.slice(0, start) + insert + value.slice(end);
+      setContent(nextContent);
+      setTimeout(() => {
+        const caret = start + insert.length;
+        ta.setSelectionRange(caret, caret);
+      }, 0);
+    },
+    []
+  );
 
   // Real-time smart category suggestion ('Финансы', 'Покупки', 'Событие') based on note text
   const smartCategorySuggestion = useMemo(() => {
@@ -1554,6 +1687,41 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         />
       </div>
 
+      {/* NEW EMPTY NOTE TEMPLATE CHOOSER STRIP (Shopping template right at hand) */}
+      {!content.trim() && !title.trim() && category === 'note' && !shouldLiftCard && (
+        <div className="px-3 sm:px-4 py-2 bg-amber-50/60 dark:bg-stone-900/70 border-b border-amber-900/10 dark:border-stone-800 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+            <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0 mr-1">
+              Шаблон:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleApplyStarterTemplate('shopping')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-200 ring-1 ring-white/80 shrink-0" />
+              <span>Список покупок</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleApplyStarterTemplate('payment')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100/70 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Wallet className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Финансы</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleApplyStarterTemplate('event')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-purple-100/60 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Calendar className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+              <span>Событие</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* REAL-TIME SMART CATEGORY SUGGESTION BANNER */}
       {smartCategorySuggestion && (
         <div
@@ -2001,6 +2169,27 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Quick Add Shopping Item (+ green circle row) */}
+          <div className="flex items-center gap-1.5 ml-1 pl-1.5 border-l border-stone-200 dark:border-stone-700">
+            <button
+              type="button"
+              onClick={handleAddShoppingItem}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-700/70 text-[11px] font-bold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              title="Добавить пункт списка покупок с зелёной кнопкой-кружком"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+              <span>+ Товар</span>
+            </button>
+            {totalChecklistCount > 0 && (
+              <span
+                className="text-[11px] font-mono font-semibold text-stone-600 dark:text-stone-400 whitespace-nowrap tabular-nums"
+                title={`Куплено ${completedChecklistCount} из ${totalChecklistCount}`}
+              >
+                {completedChecklistCount}/{totalChecklistCount}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Right Tools: OCR Scanner, Speech Hub & Mode Switcher */}
@@ -2320,11 +2509,65 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             <div
               className={`min-h-full flex items-stretch relative p-0 gap-1 ${paperClass} notebook-margin-red`}
             >
-              {/* Column 1: Main Textarea / Preview aligned strictly to the right of red margin (pl-16 = 64px) */}
+              {/* Column 1: Main Textarea + Live Highlight Backdrop + Left-Margin Green/Red Circle Buttons */}
               <div
                 ref={editorColumnRef}
                 className="flex-1 min-w-0 relative pl-16 pr-2 sm:pr-3"
               >
+                {/* Interactive Green/Red Circle Buttons in the Red-Margin Gutter (0..56px) */}
+                {hasChecklistLines && (
+                  <div
+                    style={{ paddingTop: '14px' }}
+                    className="absolute top-0 left-0 w-[56px] z-20 flex flex-col select-none pointer-events-none"
+                  >
+                    {rawLines.map((_, idx) => {
+                      const rowHeight = lineHeights[idx] ?? currentFont.lineHeight;
+                      const itemMeta = checklistLinesMeta[idx];
+                      return (
+                        <div
+                          key={idx}
+                          style={{ height: `${rowHeight}px` }}
+                          className="flex items-start justify-center"
+                        >
+                          {itemMeta ? (
+                            <div
+                              style={{ height: `${currentFont.lineHeight}px` }}
+                              className="w-full flex items-center justify-center"
+                            >
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => handleToggleChecklistLine(idx)}
+                                aria-label={
+                                  itemMeta.isCompleted
+                                    ? 'Куплено — вернуть в список покупок'
+                                    : 'Отметить товар как купленный'
+                                }
+                                title={
+                                  itemMeta.isCompleted
+                                    ? 'Куплено (красный) — нажмите, чтобы вернуть'
+                                    : 'Не куплено (зелёный) — нажмите, когда купите'
+                                }
+                                className={`pointer-events-auto w-7 h-7 sm:w-[26px] sm:h-[26px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                                  itemMeta.isCompleted
+                                    ? 'bg-rose-500 hover:bg-rose-600 border-2 border-rose-200 dark:border-rose-300/70 text-white shadow-sm focus-visible:ring-rose-500'
+                                    : 'bg-emerald-500 hover:bg-emerald-600 border-2 border-emerald-200 dark:border-emerald-300/70 text-white shadow-sm focus-visible:ring-emerald-500'
+                                }`}
+                              >
+                                {itemMeta.isCompleted ? (
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                ) : (
+                                  <span className="w-2 h-2 rounded-full bg-white/85" />
+                                )}
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Invisible Typography Mirror for exact per-line wrapped height calculation */}
                 {!isPreviewMode && (
                   <div
@@ -2345,6 +2588,35 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   </div>
                 )}
 
+                {/* Live Highlight Backdrop Layer (renders markers, bold, italic, underline & strikethrough directly under cursor) */}
+                {!isPreviewMode && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      lineHeight: `${currentFont.lineHeight}px`,
+                      fontSize: `${currentFont.size}px`,
+                      paddingTop: '14px',
+                      paddingBottom: '144px',
+                      wordBreak: 'normal',
+                      overflowWrap: 'break-word',
+                    }}
+                    className="pointer-events-none absolute top-0 left-16 right-2 sm:right-3 font-mono font-medium whitespace-pre-wrap select-none text-stone-900 dark:text-stone-100 p-0 m-0 border-0 z-0"
+                  >
+                    {rawLines.map((line, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          minHeight: `${currentFont.lineHeight}px`,
+                          lineHeight: `${currentFont.lineHeight}px`,
+                        }}
+                        dangerouslySetInnerHTML={{
+                          __html: renderLiveBackdropLineHtml(line),
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+
                 {isPreviewMode ? (
                   <div
                     ref={previewRef}
@@ -2357,29 +2629,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     }}
                   >
                     {rawLines.map((line, idx) => {
-                      const html = line
-                        .replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;')
-                        .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gi, '<u class="underline decoration-stone-600 dark:decoration-stone-300 underline-offset-2">$1</u>')
-                        .replace(/&lt;mark class="marker-yellow"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-yellow">$1</mark>')
-                        .replace(/&lt;mark class="marker-green"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-green">$1</mark>')
-                        .replace(/&lt;mark class="marker-pink"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-pink">$1</mark>')
-                        .replace(/&lt;mark class="marker-blue"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-blue">$1</mark>')
-                        .replace(/&lt;mark class="marker-orange"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-orange">$1</mark>')
-                        .replace(/&lt;mark class="marker-purple"&gt;(.*?)&lt;\/mark&gt;/gi, '<mark class="marker-purple">$1</mark>')
-                        .replace(/==yellow:(.*?)==/gi, '<mark class="marker-yellow">$1</mark>')
-                        .replace(/==green:(.*?)==/gi, '<mark class="marker-green">$1</mark>')
-                        .replace(/==pink:(.*?)==/gi, '<mark class="marker-pink">$1</mark>')
-                        .replace(/==blue:(.*?)==/gi, '<mark class="marker-blue">$1</mark>')
-                        .replace(/==orange:(.*?)==/gi, '<mark class="marker-orange">$1</mark>')
-                        .replace(/==purple:(.*?)==/gi, '<mark class="marker-purple">$1</mark>')
-                        .replace(/==(.*?)==/gi, '<mark class="marker-yellow">$1</mark>')
-                        .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-stone-950 dark:text-white">$1</strong>')
-                        .replace(/\*(.*?)\*/g, '<em class="italic">$1</em>')
-                        .replace(/^- \[ \]/g, '⬜ ')
-                        .replace(/^- \[x\]/gi, '✅ ');
-
+                      const html = renderPreviewLineHtml(line);
                       return (
                         <div
                           key={idx}
@@ -2388,7 +2638,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                             lineHeight: `${currentFont.lineHeight}px`,
                           }}
                           className="break-words"
-                          dangerouslySetInnerHTML={{ __html: html || '&nbsp;' }}
+                          dangerouslySetInnerHTML={{ __html: html }}
                         />
                       );
                     })}
@@ -2398,6 +2648,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     ref={textareaRef}
                     onFocus={() => setIsTextareaFocused(true)}
                     onBlur={() => setIsTextareaFocused(false)}
+                    onKeyDown={handleTextareaKeyDown}
                     onScroll={(e) => {
                       if (e.currentTarget.scrollTop !== 0) {
                         e.currentTarget.scrollTop = 0;
@@ -2425,7 +2676,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                       wordBreak: 'normal',
                       overflowWrap: 'break-word',
                     }}
-                    className="block w-full bg-transparent resize-none focus:outline-none font-mono selectable-text text-stone-900 dark:text-stone-100 placeholder-stone-500/70 dark:placeholder-stone-400 font-medium overflow-hidden m-0 border-0"
+                    className="relative z-10 block w-full bg-transparent resize-none focus:outline-none font-mono selectable-text text-transparent caret-stone-900 dark:caret-stone-100 selection:bg-amber-400/35 selection:text-transparent placeholder-stone-500/70 dark:placeholder-stone-400 font-medium overflow-hidden m-0 border-0"
                   />
                 )}
               </div>

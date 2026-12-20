@@ -222,8 +222,8 @@ export function extractShoppingItems(content: string): ShoppingItem[] {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    // Check if line is a checklist item e.g. "- [ ] молоко" or "- [x] сыр"
-    const checkboxMatch = trimmed.match(/^[-*•]?\s*\[([ xX])\]\s*(.*)$/);
+    // Check if line is a checklist item e.g. "- [ ] молоко", "* [ ] сыр", "+ [ ] хлеб" or "[x] чай"
+    const checkboxMatch = trimmed.match(/^[-*+•]?\s*\[([ xX])\]\s*(.*)$/);
     if (checkboxMatch) {
       const isCompleted = checkboxMatch[1].toLowerCase() === 'x';
       const itemText = checkboxMatch[2].trim();
@@ -429,3 +429,67 @@ export function formatShoppingListForSharing(items: ShoppingItem[], noteTitle: s
 
   return text;
 }
+
+export interface ParsedChecklistLine {
+  isCompleted: boolean;
+  leadingIndent: string;
+  bullet: string;
+  text: string;
+}
+
+export const STARTER_SHOPPING_CONTENT = `Список покупок:
+- [ ] Молоко 3.2% 1 л
+- [ ] Хлеб свежий 1 шт
+- [ ] Сыр твёрдый 300 г
+- [ ] Яйца куриные 10 шт
+- [ ] Овощи и фрукты`;
+
+/**
+ * Parses a single line if it is a checklist item (supports -, *, +, •, or bare [ ] / [x]).
+ */
+export function parseChecklistLine(line: string): ParsedChecklistLine | null {
+  const match = line.match(/^(\s*)([-*+•]?\s*)\[([ xX])\](?:\s(.*)|$)$/);
+  if (!match) return null;
+  return {
+    leadingIndent: match[1] || '',
+    bullet: match[2] || '',
+    isCompleted: match[3].toLowerCase() === 'x',
+    text: match[4] || '',
+  };
+}
+
+/**
+ * Toggles a checklist item's [ ] <-> [x] state at a given line index, preserving indentation and bullet style.
+ */
+export function toggleChecklistLineAtIndex(
+  content: string,
+  lineIndex: number
+): { content: string; nextCompleted: boolean } | null {
+  const lines = content.split('\n');
+  if (lineIndex < 0 || lineIndex >= lines.length) return null;
+
+  const targetLine = lines[lineIndex];
+  const parsed = parseChecklistLine(targetLine);
+  if (!parsed) return null;
+
+  const nextCompleted = !parsed.isCompleted;
+  const mark = nextCompleted ? 'x' : ' ';
+  const spaceAfter = parsed.text.length > 0 || targetLine.match(/\]\s+$/) ? ' ' : '';
+  lines[lineIndex] = `${parsed.leadingIndent}${parsed.bullet}[${mark}]${spaceAfter}${parsed.text}`;
+
+  return {
+    content: lines.join('\n'),
+    nextCompleted,
+  };
+}
+
+/**
+ * Appends a new unchecked shopping item line to note content.
+ */
+export function appendShoppingItemLine(content: string, itemText = ''): string {
+  const safeText = itemText.trim();
+  const nextLine = safeText ? `- [ ] ${safeText}` : '- [ ] ';
+  if (!content.trim()) return nextLine;
+  return content.endsWith('\n') ? `${content}${nextLine}` : `${content}\n${nextLine}`;
+}
+

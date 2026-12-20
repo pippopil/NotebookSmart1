@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import type { User } from 'firebase/auth';
 import { Note, SyncStatus, ArchivedBudgetMonth, ArchivedShoppingTrip, SecurityConfig, NoteCategory, EventCategory } from './types';
+import { STARTER_SHOPPING_CONTENT } from './utils/shoppingParser';
 import {
   loadNotes,
   saveNotes,
@@ -907,7 +908,7 @@ export default function App() {
     triggerHaptic();
     const initialContent =
       category === 'shopping'
-        ? `Список покупок в тетради:\n- [ ] Молоко 3.2% 1 л\n- [ ] Хлеб 1 шт\n- [ ] Сыр 300 г\n- [ ] Яйца 10 шт`
+        ? STARTER_SHOPPING_CONTENT
         : category === 'event'
         ? `План события:\n14:00 — Встреча\nКофе-брейк: 350 * 3\nПодготовить материалы`
         : category === 'payment'
@@ -1515,10 +1516,10 @@ export default function App() {
                   </button>
                   <button
                     onClick={() => handleCreateNewNote('shopping')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md transition active:scale-95"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md transition active:scale-95 cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>Покупки</span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-200 ring-1 ring-white/80 shrink-0" />
+                    <span>Список покупок</span>
                   </button>
                   <button
                     onClick={() => handleCreateNewNote('event')}

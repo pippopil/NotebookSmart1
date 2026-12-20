@@ -83,14 +83,18 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
             <button
               onClick={() => handleCreateCategory('shopping')}
-              className="w-full flex items-center gap-3 p-3 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/80 dark:bg-stone-800/80 dark:hover:bg-stone-800 border border-emerald-300/70 dark:border-stone-700/60 text-left transition active:scale-98"
+              className="w-full flex items-center gap-3 p-3 rounded-2xl bg-emerald-50/80 hover:bg-emerald-100/90 dark:bg-emerald-950/35 dark:hover:bg-emerald-950/55 border border-emerald-400/60 dark:border-emerald-700/70 text-left transition active:scale-98 cursor-pointer"
             >
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-xs">
                 <ShoppingCart className="w-5 h-5" />
               </div>
-              <div>
-                <span className="text-sm font-bold text-stone-900 dark:text-white block">🛒 Список покупок</span>
-                <span className="text-[11px] text-stone-600 dark:text-stone-400">Чек-лист товаров с отметками</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-bold text-stone-900 dark:text-white">Шаблон: Список покупок</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
+                </div>
+                <span className="text-[11px] text-stone-600 dark:text-stone-400">Зелёный кружок → красный и зачёркнуто</span>
               </div>
             </button>
 
