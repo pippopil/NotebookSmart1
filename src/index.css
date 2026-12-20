@@ -277,117 +277,58 @@ mark.marker-purple,
   color: #e9d5ff;
 }
 
-/* Живой слой подсветки прямо в поле ввода (строго БЕЗ padding, чтобы курсор совпадал 1:1) */
-.live-syntax {
-  opacity: 0.24;
-  color: inherit;
+/* Прямой визуальный редактор без видимых тегов разметки (==pink:, **, <u>) */
+.rich-editor {
+  position: relative;
+  outline: none;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
-.live-syntax-check {
-  opacity: 0.32;
-  color: #059669;
+.rich-editor[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 14px;
+  left: 0;
+  right: 0;
+  color: rgba(120, 113, 108, 0.72);
+  pointer-events: none;
+  white-space: pre-wrap;
 }
-.dark .live-syntax-check {
-  color: #34d399;
+.dark .rich-editor[data-empty="true"]::before {
+  color: rgba(168, 162, 158, 0.65);
 }
-.live-marker-yellow {
-  background-color: rgba(254, 240, 138, 0.85);
-  color: #1c1917;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+.rich-line {
+  min-height: var(--notebook-line-height, 28px);
+  line-height: var(--notebook-line-height, 28px);
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
-.dark .live-marker-yellow {
-  background-color: rgba(234, 179, 8, 0.38);
-  color: #fef08a;
+.rich-line mark {
+  padding: 0 2px;
+  border-radius: 4px;
 }
-.live-marker-green {
-  background-color: rgba(167, 243, 208, 0.85);
-  color: #064e3b;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+.rich-line strong {
+  font-weight: 700;
+  color: #0c0a09;
 }
-.dark .live-marker-green {
-  background-color: rgba(16, 185, 129, 0.38);
-  color: #a7f3d0;
+.dark .rich-line strong {
+  color: #ffffff;
 }
-.live-marker-pink {
-  background-color: rgba(251, 207, 232, 0.85);
-  color: #831843;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-.dark .live-marker-pink {
-  background-color: rgba(236, 72, 153, 0.38);
-  color: #fbcfe8;
-}
-.live-marker-blue {
-  background-color: rgba(186, 230, 253, 0.85);
-  color: #0c4a6e;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-.dark .live-marker-blue {
-  background-color: rgba(14, 165, 233, 0.38);
-  color: #bae6fd;
-}
-.live-marker-orange {
-  background-color: rgba(254, 215, 170, 0.9);
-  color: #7c2d12;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-.dark .live-marker-orange {
-  background-color: rgba(249, 115, 22, 0.38);
-  color: #fed7aa;
-}
-.live-marker-purple {
-  background-color: rgba(233, 213, 255, 0.9);
-  color: #581c87;
-  padding: 0;
-  border-radius: 3px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-.dark .live-marker-purple {
-  background-color: rgba(168, 85, 247, 0.38);
-  color: #e9d5ff;
-}
-.live-underline {
+.rich-line u {
   text-decoration: underline;
-  text-decoration-thickness: 2px;
+  text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
-  text-decoration-color: rgba(217, 119, 6, 0.8);
 }
-.live-bold {
-  font-weight: inherit;
-  text-shadow: 0.45px 0 0 currentColor, -0.2px 0 0 currentColor;
-  background-color: rgba(245, 158, 11, 0.14);
-  border-radius: 2px;
-}
-.dark .live-bold {
-  background-color: rgba(251, 191, 36, 0.18);
-}
-.live-italic {
-  font-style: italic;
-}
-.live-checklist-done {
+.rich-line[data-checklist="done"] {
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
-  text-decoration-color: rgba(225, 29, 72, 0.7);
-  opacity: 0.56;
+  text-decoration-color: rgba(225, 29, 72, 0.72);
+  color: rgba(120, 113, 108, 0.72);
 }
-.dark .live-checklist-done {
+.dark .rich-line[data-checklist="done"] {
   text-decoration-color: rgba(251, 113, 133, 0.8);
-  opacity: 0.54;
+  color: rgba(168, 162, 158, 0.62);
 }
 
 /* Спираль тетради (Spiral binder rings on the edge) */

@@ -9,7 +9,9 @@ import {
   STARTER_SHOPPING_CONTENT,
 } from '../utils/shoppingParser';
 import {
-  renderLiveBackdropLineHtml,
+  MarkerColor,
+  markdownToRichDocumentHtml,
+  serializeRichEditorToMarkdown,
   renderPreviewLineHtml,
 } from '../utils/noteHighlight';
 import {
@@ -258,10 +260,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   // Unified scroll container & exact wrapped-line alignment refs
   const sheetScrollRef = useRef<HTMLDivElement>(null);
   const editorColumnRef = useRef<HTMLDivElement>(null);
-  const mirrorRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const richEditorRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const calcColumnRef = useRef<HTMLDivElement>(null);
+  const lastSyncedMarkdownRef = useRef<string | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
   const [lineHeights, setLineHeights] = useState<number[]>([]);
   const [sheetViewportHeight, setSheetViewportHeight] = useState<number>(380);
 
@@ -377,29 +380,76 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     [content]
   );
 
+  // Helper: ensure caret sits at the end of a specific .rich-line div
+  const focusRichLineEnd = useCallback((lineEl: HTMLElement) => {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(lineEl);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    savedRangeRef.current = range.cloneRange();
+  }, []);
+
+  // Helper: read canonical markdown from the live rich editor without triggering DOM reset
+  const syncMarkdownFromRichEditor = useCallback(() => {
+    const el = richEditorRef.current;
+    if (!el) return '';
+    if (el.childNodes.length === 0) {
+      const emptyLine = document.createElement('div');
+      emptyLine.className = 'rich-line';
+      emptyLine.appendChild(document.createElement('br'));
+      el.appendChild(emptyLine);
+    }
+    const nextMd = serializeRichEditorToMarkdown(el);
+    lastSyncedMarkdownRef.current = nextMd;
+    setContent(nextMd);
+    return nextMd;
+  }, []);
+
+  // Track active selection inside rich editor so Android/iOS toolbar taps never lose selected words
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      const el = richEditorRef.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        savedRangeRef.current = range.cloneRange();
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, []);
+
   // Quick-add a new shopping item line with a green circle button
   const handleAddShoppingItem = useCallback(() => {
     triggerHaptic(12);
     const nextContent = appendShoppingItemLine(content, '');
+    lastSyncedMarkdownRef.current = null;
     setContent(nextContent);
     if (category === 'note') {
       setCategory('shopping');
     }
     setIsPreviewMode(false);
     setTimeout(() => {
-      const ta = textareaRef.current;
-      if (ta) {
-        ta.focus();
-        const endPos = nextContent.length;
-        ta.setSelectionRange(endPos, endPos);
+      const el = richEditorRef.current;
+      if (el) {
+        el.focus();
+        const lastLine = el.lastElementChild as HTMLElement | null;
+        if (lastLine) {
+          focusRichLineEnd(lastLine);
+        }
       }
-    }, 20);
-  }, [content, category]);
+    }, 25);
+  }, [content, category, focusRichLineEnd]);
 
   // Apply quick starter template inside a brand-new blank note
   const handleApplyStarterTemplate = useCallback(
     (target: 'note' | 'shopping' | 'payment' | 'event') => {
       triggerHaptic(15);
+      lastSyncedMarkdownRef.current = null;
       if (target === 'shopping') {
         setCategory('shopping');
         setTitle((prev) => prev.trim() ? prev : 'Список покупок');
@@ -422,49 +472,182 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         return;
       }
       setCategory('note');
-      setTimeout(() => textareaRef.current?.focus(), 20);
+      setTimeout(() => richEditorRef.current?.focus(), 20);
     },
     []
   );
 
-  // Auto-continue shopping checklist on Enter (and clear empty "- [ ] " line on Enter)
-  const handleTextareaKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-      const ta = e.currentTarget;
-      const start = ta.selectionStart;
-      const end = ta.selectionEnd;
-      if (start !== end) return;
+  // Locate direct .rich-line child containing a node
+  const getClosestRichLine = useCallback((node: Node | null): HTMLElement | null => {
+    const root = richEditorRef.current;
+    if (!root || !node) return null;
+    let curr: Node | null = node;
+    while (curr && curr !== root) {
+      if (curr.parentNode === root && curr.nodeType === 1) {
+        return curr as HTMLElement;
+      }
+      curr = curr.parentNode;
+    }
+    return null;
+  }, []);
 
-      const value = ta.value;
-      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
-      const lineEndIdx = value.indexOf('\n', start);
-      const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
-      const currentLine = value.slice(lineStart, lineEnd);
-      const parsed = parseChecklistLine(currentLine);
-      if (!parsed) return;
+  // Structured Enter handler: keeps every logical line as a clean direct div.rich-line child
+  // and auto-continues shopping checklist lines with green circles.
+  const handleRichKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const root = richEditorRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel || sel.rangeCount === 0) return;
 
       e.preventDefault();
-      // If user presses Enter on an empty checklist line, remove the marker to exit the list
-      if (!parsed.text.trim()) {
-        const nextContent = value.slice(0, lineStart) + value.slice(lineEnd);
-        setContent(nextContent);
-        setTimeout(() => {
-          ta.setSelectionRange(lineStart, lineStart);
-        }, 0);
+      const range = sel.getRangeAt(0);
+      if (!range.collapsed) {
+        range.deleteContents();
+      }
+
+      let lineEl = getClosestRichLine(range.startContainer);
+      if (!lineEl) {
+        lineEl = document.createElement('div');
+        lineEl.className = 'rich-line';
+        lineEl.appendChild(document.createElement('br'));
+        root.appendChild(lineEl);
+      }
+
+      const checklistState = lineEl.getAttribute('data-checklist');
+      const lineText = (lineEl.textContent || '').replace(/\u00A0/g, ' ').trim();
+
+      // If Enter pressed on an empty checklist line, exit checklist mode cleanly
+      if ((checklistState === 'open' || checklistState === 'done') && !lineText) {
+        lineEl.removeAttribute('data-checklist');
+        lineEl.removeAttribute('data-bullet');
+        lineEl.removeAttribute('data-indent');
+        syncMarkdownFromRichEditor();
         return;
       }
 
-      const bullet = parsed.bullet || '- ';
-      const insert = `\n${parsed.leadingIndent}${bullet}[ ] `;
-      const nextContent = value.slice(0, start) + insert + value.slice(end);
-      setContent(nextContent);
-      setTimeout(() => {
-        const caret = start + insert.length;
-        ta.setSelectionRange(caret, caret);
-      }, 0);
+      const tailRange = document.createRange();
+      tailRange.setStart(range.startContainer, range.startOffset);
+      tailRange.setEndAfter(lineEl.lastChild || lineEl);
+      const tailFrag = tailRange.extractContents();
+
+      const newLine = document.createElement('div');
+      newLine.className = 'rich-line';
+      if (checklistState === 'open' || checklistState === 'done') {
+        newLine.setAttribute('data-checklist', 'open');
+        newLine.setAttribute('data-bullet', lineEl.getAttribute('data-bullet') || '- ');
+        const indent = lineEl.getAttribute('data-indent');
+        if (indent) newLine.setAttribute('data-indent', indent);
+      }
+
+      if (tailFrag.textContent || tailFrag.querySelector('mark,strong,em,u')) {
+        newLine.appendChild(tailFrag);
+      } else {
+        newLine.appendChild(document.createElement('br'));
+      }
+
+      if (!lineEl.textContent && !lineEl.querySelector('br,mark,strong,em,u')) {
+        lineEl.appendChild(document.createElement('br'));
+      }
+
+      if (lineEl.nextSibling) {
+        root.insertBefore(newLine, lineEl.nextSibling);
+      } else {
+        root.appendChild(newLine);
+      }
+
+      const nextRange = document.createRange();
+      nextRange.setStart(newLine, 0);
+      nextRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+      savedRangeRef.current = nextRange.cloneRange();
+
+      syncMarkdownFromRichEditor();
     },
-    []
+    [getClosestRichLine, syncMarkdownFromRichEditor]
+  );
+
+  // Plain-text paste handler: prevents external HTML/styles from corrupting the notebook
+  const handleRichPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      const root = richEditorRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel || sel.rangeCount === 0) return;
+
+      e.preventDefault();
+      const plain = e.clipboardData.getData('text/plain');
+      if (!plain) return;
+
+      const pastedLines = plain.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+
+      if (pastedLines.length === 1) {
+        const textNode = document.createTextNode(pastedLines[0]);
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        savedRangeRef.current = range.cloneRange();
+      } else {
+        let lineEl = getClosestRichLine(range.startContainer);
+        if (!lineEl) {
+          lineEl = document.createElement('div');
+          lineEl.className = 'rich-line';
+          root.appendChild(lineEl);
+        }
+
+        const tailRange = document.createRange();
+        tailRange.setStart(range.startContainer, range.startOffset);
+        tailRange.setEndAfter(lineEl.lastChild || lineEl);
+        const tailFrag = tailRange.extractContents();
+
+        const firstText = document.createTextNode(pastedLines[0]);
+        range.insertNode(firstText);
+
+        let anchor: HTMLElement = lineEl;
+        for (let i = 1; i < pastedLines.length; i++) {
+          const nextDiv = document.createElement('div');
+          nextDiv.className = 'rich-line';
+          if (pastedLines[i]) {
+            nextDiv.appendChild(document.createTextNode(pastedLines[i]));
+          } else {
+            nextDiv.appendChild(document.createElement('br'));
+          }
+          if (anchor.nextSibling) {
+            root.insertBefore(nextDiv, anchor.nextSibling);
+          } else {
+            root.appendChild(nextDiv);
+          }
+          anchor = nextDiv;
+        }
+
+        const firstTailChild = tailFrag.firstChild;
+        if (tailFrag.textContent || tailFrag.querySelector('mark,strong,em,u')) {
+          if (anchor.childNodes.length === 1 && anchor.firstChild?.nodeName === 'BR') {
+            anchor.innerHTML = '';
+          }
+          anchor.appendChild(tailFrag);
+        }
+
+        const caretAfter = document.createRange();
+        if (firstTailChild && anchor.contains(firstTailChild)) {
+          caretAfter.setStartBefore(firstTailChild);
+        } else {
+          caretAfter.selectNodeContents(anchor);
+          caretAfter.collapse(false);
+        }
+
+        sel.removeAllRanges();
+        sel.addRange(caretAfter);
+        savedRangeRef.current = caretAfter.cloneRange();
+      }
+
+      syncMarkdownFromRichEditor();
+    },
+    [getClosestRichLine, syncMarkdownFromRichEditor]
   );
 
   // Real-time smart category suggestion ('Финансы', 'Покупки', 'Событие') based on note text
@@ -503,9 +686,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   }, [smartCategorySuggestion, eventDate, eventTime]);
 
   // Measure the exact visual height of each logical line (including soft wraps on mobile)
-  // so every result pill in Column 2 stays strictly aligned opposite its source line in Column 1.
+  // so every result pill in Column 2 and every green/red circle stays aligned opposite its line.
   const measureLineHeights = useCallback(() => {
-    const sourceEl = isPreviewMode ? previewRef.current : mirrorRef.current;
+    const sourceEl = isPreviewMode ? previewRef.current : richEditorRef.current;
     if (!sourceEl) return;
 
     const baseLineHeight = currentFont.lineHeight;
@@ -515,13 +698,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     for (let i = 0; i < children.length; i++) {
       const child = children[i] as HTMLElement;
       const rectHeight = child.getBoundingClientRect().height;
-      if (isPreviewMode) {
-        nextHeights[i] = Math.max(baseLineHeight, Math.round(rectHeight));
-      } else {
-        // Textarea visual line heights are strict integer multiples of line-height
-        const visualRows = Math.max(1, Math.round(rectHeight / baseLineHeight));
-        nextHeights[i] = visualRows * baseLineHeight;
-      }
+      nextHeights[i] = Math.max(baseLineHeight, Math.round(rectHeight));
     }
 
     setLineHeights((prev) => {
@@ -541,6 +718,28 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       }
     }
   }, [isPreviewMode, currentFont.lineHeight]);
+
+  // Synchronize external content changes (note switch, preview exit, template, toggle circle, cloud sync) into contentEditable
+  useLayoutEffect(() => {
+    if (isPreviewMode) {
+      lastSyncedMarkdownRef.current = null;
+      return;
+    }
+    const el = richEditorRef.current;
+    if (!el) return;
+    if (lastSyncedMarkdownRef.current !== content || el.childNodes.length === 0) {
+      el.innerHTML = markdownToRichDocumentHtml(content);
+      lastSyncedMarkdownRef.current = content;
+    }
+    measureLineHeights();
+  }, [
+    isPreviewMode,
+    note.id,
+    content,
+    currentFont.size,
+    currentFont.lineHeight,
+    measureLineHeights,
+  ]);
 
   useLayoutEffect(() => {
     measureLineHeights();
@@ -585,19 +784,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     };
   }, [measureLineHeights]);
 
-  const totalMeasuredLinesHeight = useMemo(() => {
-    if (lineHeights.length === rawLines.length && lineHeights.length > 0) {
-      return lineHeights.reduce((sum, h) => sum + h, 0);
-    }
-    return rawLines.length * currentFont.lineHeight;
-  }, [lineHeights, rawLines.length, currentFont.lineHeight]);
 
-  // Keep textarea strictly taller than its wrapped text (+ top/bottom padding) so it never
-  // creates an independent internal scrollbar; all scrolling happens in sheetScrollRef.
-  const textareaHeight = Math.max(
-    sheetViewportHeight,
-    totalMeasuredLinesHeight + 14 + 144 + currentFont.lineHeight
-  );
 
   // Synchronize state changes back to parent
   useEffect(() => {
@@ -776,27 +963,64 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
   }, [title, content]);
 
-  // Insert snippet or operator at cursor position
+  // Insert snippet or operator at caret position in the rich editor
   const insertTextAtCursor = (textToInsert: string) => {
     triggerHaptic();
-    const textarea = textareaRef.current;
-    if (!textarea) {
+    const el = richEditorRef.current;
+    if (isPreviewMode || !el) {
+      lastSyncedMarkdownRef.current = null;
       setContent((prev) => prev + textToInsert);
       return;
     }
 
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const current = textarea.value;
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
 
-    const nextContent = current.substring(0, start) + textToInsert + current.substring(end);
-    setContent(nextContent);
+    let range = savedRangeRef.current;
+    if (!range || !el.contains(range.commonAncestorContainer)) {
+      range = document.createRange();
+      const targetLine = (el.lastElementChild as HTMLElement) || el;
+      range.selectNodeContents(targetLine);
+      range.collapse(false);
+    }
 
-    setTimeout(() => {
-      textarea.focus();
-      const newPos = start + textToInsert.length;
-      textarea.setSelectionRange(newPos, newPos);
-    }, 10);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    range.deleteContents();
+
+    const parts = textToInsert.split('\n');
+    const firstNode = document.createTextNode(parts[0]);
+    range.insertNode(firstNode);
+
+    if (parts.length === 1) {
+      const nextRange = document.createRange();
+      nextRange.setStartAfter(firstNode);
+      nextRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+      savedRangeRef.current = nextRange.cloneRange();
+    } else {
+      let anchor = getClosestRichLine(firstNode) || (el.lastElementChild as HTMLElement);
+      for (let i = 1; i < parts.length; i++) {
+        const nextDiv = document.createElement('div');
+        nextDiv.className = 'rich-line';
+        if (parts[i]) {
+          nextDiv.appendChild(document.createTextNode(parts[i]));
+        } else {
+          nextDiv.appendChild(document.createElement('br'));
+        }
+        if (anchor && anchor.parentNode === el && anchor.nextSibling) {
+          el.insertBefore(nextDiv, anchor.nextSibling);
+        } else {
+          el.appendChild(nextDiv);
+        }
+        anchor = nextDiv;
+      }
+      if (anchor) focusRichLineEnd(anchor);
+    }
+
+    syncMarkdownFromRichEditor();
   };
 
   // Voice Dictation & Dedicated Voice Transcription Hub
@@ -849,29 +1073,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       }
     }
 
-    const textarea = textareaRef.current;
-    if (textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const current = textarea.value;
-      let textToInsert = voiceFinance ? voiceFinance.formattedLine : chunkTrimmed;
-      if (
-        start > 0 &&
-        !/\s$/.test(current.substring(0, start)) &&
-        !/^\s/.test(textToInsert) &&
-        !/^[.,;:!?]/.test(textToInsert)
-      ) {
-        textToInsert = (voiceFinance ? '\n' : ' ') + textToInsert;
-      }
-      const nextContent = current.substring(0, start) + textToInsert + current.substring(end);
-      setContent(nextContent);
-      setTimeout(() => {
-        textarea.focus();
-        const newPos = start + textToInsert.length;
-        textarea.setSelectionRange(newPos, newPos);
-      }, 10);
+    const chunkToAppend = voiceFinance ? voiceFinance.formattedLine : chunkTrimmed;
+    const el = richEditorRef.current;
+    if (!isPreviewMode && el && content.trim()) {
+      const prefix = voiceFinance ? '\n' : ' ';
+      insertTextAtCursor(prefix + chunkToAppend);
     } else {
-      const chunkToAppend = voiceFinance ? voiceFinance.formattedLine : chunkTrimmed;
+      lastSyncedMarkdownRef.current = null;
       setContent((prev) => {
         if (!prev) return chunkToAppend;
         const needsSpace = !/\s$/.test(prev) && !/^[.,;:!?]/.test(chunkToAppend);
@@ -904,67 +1112,201 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
   }, [autoStartDictation, isSpeechSupported, startListening]);
 
-  // Text formatting: wraps selection with markers, bold, italic or underline
-  const wrapSelection = (prefix: string, suffix: string) => {
-    triggerHaptic(10);
-    const textarea = textareaRef.current;
-    if (!textarea) {
-      setContent((prev) => prev + prefix + suffix);
-      return;
+  // Helper: restore active selection inside rich editor (crucial for Android/iOS toolbar taps)
+  const getActiveRichRange = (): Range | null => {
+    const el = richEditorRef.current;
+    if (!el || isPreviewMode) return null;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const curr = sel.getRangeAt(0);
+      if (el.contains(curr.commonAncestorContainer) && !curr.collapsed) {
+        savedRangeRef.current = curr.cloneRange();
+        return curr;
+      }
     }
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const current = textarea.value;
-    const selected = current.substring(start, end);
-    const replacement = selected ? `${prefix}${selected}${suffix}` : `${prefix}выделение${suffix}`;
-    const nextContent = current.substring(0, start) + replacement + current.substring(end);
-    setContent(nextContent);
-
-    setTimeout(() => {
-      textarea.focus();
-      const cursorStart = start + prefix.length;
-      const cursorEnd = cursorStart + (selected ? selected.length : 9);
-      textarea.setSelectionRange(cursorStart, cursorEnd);
-    }, 15);
+    if (savedRangeRef.current && el.contains(savedRangeRef.current.commonAncestorContainer)) {
+      const restored = savedRangeRef.current.cloneRange();
+      sel?.removeAllRanges();
+      sel?.addRange(restored);
+      return restored;
+    }
+    return null;
   };
 
-  // Clean Markdown Marker: applies colored highlighting without inserting messy raw HTML tags (<mark class="...">)
-  const applyColorMarker = (colorName: 'yellow' | 'green' | 'pink' | 'blue' | 'orange' | 'purple') => {
+  // Strip nested <mark> elements inside a DocumentFragment while preserving inner text & B/I/U
+  const unwrapMarksInFragment = (frag: DocumentFragment) => {
+    frag.querySelectorAll('mark').forEach((markEl) => {
+      const parent = markEl.parentNode;
+      if (!parent) return;
+      while (markEl.firstChild) {
+        parent.insertBefore(markEl.firstChild, markEl);
+      }
+      parent.removeChild(markEl);
+    });
+  };
+
+  // Direct WYSIWYG inline formatting (Bold / Italic / Underline — zero ** or <u> syntax text)
+  const applyInlineStyle = (tagName: 'strong' | 'em' | 'u') => {
     triggerHaptic(10);
-    const textarea = textareaRef.current;
-    if (!textarea) return;
+    const el = richEditorRef.current;
+    if (!el || isPreviewMode) return;
 
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const current = textarea.value;
-    const selected = current.substring(start, end);
-
-    if (!selected) {
-      const placeholder = 'выделение';
-      const markerTag = `==${colorName}:${placeholder}==`;
-      const nextContent = current.substring(0, start) + markerTag + current.substring(end);
-      setContent(nextContent);
-      setTimeout(() => {
-        textarea.focus();
-        const cursorStart = start + colorName.length + 3; // position cursor inside placeholder
-        textarea.setSelectionRange(cursorStart, cursorStart + placeholder.length);
-      }, 15);
+    const range = getActiveRichRange();
+    if (!range || range.collapsed) {
+      const cmd = tagName === 'strong' ? 'bold' : tagName === 'em' ? 'italic' : 'underline';
+      el.focus();
+      document.execCommand(cmd, false);
+      syncMarkdownFromRichEditor();
       return;
     }
 
-    // Strip previous marker tags if already wrapped
-    const cleanSelected = selected
-      .replace(/<mark class="marker-[^"]+">(.*?)<\/mark>/gi, '$1')
-      .replace(/==(?:[a-z]+:)?(.*?)==/gi, '$1');
+    // If selection is strictly inside the same formatting element, toggle it off cleanly
+    let parentEl: HTMLElement | null =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement;
 
-    const markerTag = `==${colorName}:${cleanSelected}==`;
-    const nextContent = current.substring(0, start) + markerTag + current.substring(end);
-    setContent(nextContent);
+    while (parentEl && parentEl !== el) {
+      if (
+        (tagName === 'strong' && (parentEl.tagName === 'STRONG' || parentEl.tagName === 'B')) ||
+        (tagName === 'em' && (parentEl.tagName === 'EM' || parentEl.tagName === 'I')) ||
+        (tagName === 'u' && parentEl.tagName === 'U')
+      ) {
+        const parent = parentEl.parentNode;
+        if (parent) {
+          const first = parentEl.firstChild;
+          const last = parentEl.lastChild;
+          while (parentEl.firstChild) {
+            parent.insertBefore(parentEl.firstChild, parentEl);
+          }
+          parent.removeChild(parentEl);
+          if (first && last) {
+            const nextRange = document.createRange();
+            nextRange.setStartBefore(first);
+            nextRange.setEndAfter(last);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(nextRange);
+            savedRangeRef.current = nextRange.cloneRange();
+          }
+          syncMarkdownFromRichEditor();
+          return;
+        }
+      }
+      parentEl = parentEl.parentElement;
+    }
 
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start, start + markerTag.length);
-    }, 15);
+    const wrapper = document.createElement(tagName);
+    const frag = range.extractContents();
+    wrapper.appendChild(frag);
+    range.insertNode(wrapper);
+
+    const nextRange = document.createRange();
+    nextRange.selectNodeContents(wrapper);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(nextRange);
+    savedRangeRef.current = nextRange.cloneRange();
+    syncMarkdownFromRichEditor();
+  };
+
+  // Direct zero-syntax color highlighter: ONLY changes the color of the selected words
+  // (zero ==pink: or == text anywhere!)
+  const applyColorMarker = (colorName: MarkerColor) => {
+    triggerHaptic(10);
+    const el = richEditorRef.current;
+    if (!el) return;
+
+    if (isPreviewMode) {
+      setIsPreviewMode(false);
+      setCopiedText('Переключено в режим редактирования — выделите слово и нажмите цвет');
+      setTimeout(() => setCopiedText(null), 2200);
+      return;
+    }
+
+    let range = getActiveRichRange();
+    const sel = window.getSelection();
+
+    if (!range || range.collapsed) {
+      const targetRange = range || document.createRange();
+      if (!range) {
+        const lastLine = (el.lastElementChild as HTMLElement) || el;
+        targetRange.selectNodeContents(lastLine);
+        targetRange.collapse(false);
+      }
+      const mark = document.createElement('mark');
+      mark.className = `marker-${colorName}`;
+      mark.setAttribute('data-marker', colorName);
+      mark.textContent = 'выделение';
+      targetRange.insertNode(mark);
+
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(mark);
+      sel?.removeAllRanges();
+      sel?.addRange(nextRange);
+      savedRangeRef.current = nextRange.cloneRange();
+      el.focus();
+      syncMarkdownFromRichEditor();
+      return;
+    }
+
+    // Check if user selected words already inside a <mark> — recolor cleanly without nesting
+    const startLine = getClosestRichLine(range.startContainer);
+    const endLine = getClosestRichLine(range.endContainer);
+
+    if (startLine && endLine && startLine !== endLine) {
+      // Multi-line selection: apply marker safely within the selected line(s)
+      const frag = range.extractContents();
+      unwrapMarksInFragment(frag);
+      const wrap = document.createElement('mark');
+      wrap.className = `marker-${colorName}`;
+      wrap.setAttribute('data-marker', colorName);
+      wrap.appendChild(frag);
+      range.insertNode(wrap);
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(wrap);
+      sel?.removeAllRanges();
+      sel?.addRange(nextRange);
+      savedRangeRef.current = nextRange.cloneRange();
+      syncMarkdownFromRichEditor();
+      return;
+    }
+
+    // If single existing <mark> wraps the selection, swap its color class in place
+    let ancestor: HTMLElement | null =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement;
+    while (ancestor && ancestor !== el && ancestor !== startLine) {
+      if (ancestor.tagName === 'MARK' && ancestor.textContent === range.toString()) {
+        ancestor.className = `marker-${colorName}`;
+        ancestor.setAttribute('data-marker', colorName);
+        const nextRange = document.createRange();
+        nextRange.selectNodeContents(ancestor);
+        sel?.removeAllRanges();
+        sel?.addRange(nextRange);
+        savedRangeRef.current = nextRange.cloneRange();
+        syncMarkdownFromRichEditor();
+        return;
+      }
+      ancestor = ancestor.parentElement;
+    }
+
+    const frag = range.extractContents();
+    unwrapMarksInFragment(frag);
+    const mark = document.createElement('mark');
+    mark.className = `marker-${colorName}`;
+    mark.setAttribute('data-marker', colorName);
+    mark.appendChild(frag);
+    range.insertNode(mark);
+
+    const nextRange = document.createRange();
+    nextRange.selectNodeContents(mark);
+    sel?.removeAllRanges();
+    sel?.addRange(nextRange);
+    savedRangeRef.current = nextRange.cloneRange();
+    el.focus();
+    syncMarkdownFromRichEditor();
   };
 
   // One-click sanitizer: strips legacy <mark class="..."> HTML code tags and restores clean text
@@ -973,37 +1315,66 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     const cleaned = content
       .replace(/<mark class="marker-[^"]+">(.*?)<\/mark>/gi, '$1')
       .replace(/<mark[^>]*>(.*?)<\/mark>/gi, '$1')
+      .replace(/==(?:[a-z]+:)?(.*?)==/gi, '$1')
       .replace(/<\/?[a-z][^>]*>/gi, '');
+    lastSyncedMarkdownRef.current = null;
     setContent(cleaned);
-    setCopiedText('✓ Все теги кода очищены!');
-    setTimeout(() => setCopiedText(null), 2500);
+    setCopiedText('✓ Выделение очищено!');
+    setTimeout(() => setCopiedText(null), 2200);
   };
 
   // Remove color marker from selected text (or entire text if nothing selected)
   const handleRemoveColorMarker = () => {
     triggerHaptic(10);
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const current = textarea.value;
-    const selected = current.substring(start, end);
-
-    if (!selected) {
+    const el = richEditorRef.current;
+    if (!el || isPreviewMode) {
       handleCleanCodeTags();
       return;
     }
 
-    const clean = selected
-      .replace(/<mark class="marker-[^"]+">(.*?)<\/mark>/gi, '$1')
-      .replace(/==(?:[a-z]+:)?(.*?)==/gi, '$1');
+    const range = getActiveRichRange();
+    if (!range || range.collapsed) {
+      handleCleanCodeTags();
+      return;
+    }
 
-    const nextContent = current.substring(0, start) + clean + current.substring(end);
-    setContent(nextContent);
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start, start + clean.length);
-    }, 15);
+    // If selection is inside a single <mark>, unwrap the whole <mark> cleanly
+    let ancestor: HTMLElement | null =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement;
+    while (ancestor && ancestor !== el) {
+      if (ancestor.tagName === 'MARK') {
+        const parent = ancestor.parentNode;
+        if (parent) {
+          const first = ancestor.firstChild;
+          const last = ancestor.lastChild;
+          while (ancestor.firstChild) {
+            parent.insertBefore(ancestor.firstChild, ancestor);
+          }
+          parent.removeChild(ancestor);
+          if (first && last) {
+            const nextRange = document.createRange();
+            nextRange.setStartBefore(first);
+            nextRange.setEndAfter(last);
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(nextRange);
+            savedRangeRef.current = nextRange.cloneRange();
+          }
+          syncMarkdownFromRichEditor();
+          return;
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
+
+    const frag = range.extractContents();
+    unwrapMarksInFragment(frag);
+    const wrapper = document.createDocumentFragment();
+    wrapper.appendChild(frag);
+    range.insertNode(wrapper);
+    syncMarkdownFromRichEditor();
   };
 
   const hasLegacyHtmlTags = /<mark\b|<\/mark>|<[a-z]+ class=/i.test(content);
@@ -2039,9 +2410,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           {/* Bold Button */}
           <button
             type="button"
-            onClick={() => wrapSelection('**', '**')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineStyle('strong')}
             className="p-1 sm:px-2 sm:py-1 rounded-lg bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-900 dark:text-white border border-stone-200 dark:border-stone-700 font-bold text-xs transition active:scale-95 cursor-pointer shadow-2xs"
-            title="Сделать жирным (**текст**)"
+            title="Сделать жирным"
           >
             <Bold className="w-3.5 h-3.5" />
           </button>
@@ -2049,9 +2421,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           {/* Italic Button */}
           <button
             type="button"
-            onClick={() => wrapSelection('*', '*')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineStyle('em')}
             className="p-1 sm:px-2 sm:py-1 rounded-lg bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-900 dark:text-white border border-stone-200 dark:border-stone-700 font-serif italic text-xs transition active:scale-95 cursor-pointer shadow-2xs"
-            title="Сделать курсивом (*текст*)"
+            title="Сделать курсивом"
           >
             <Italic className="w-3.5 h-3.5" />
           </button>
@@ -2059,66 +2432,74 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           {/* Underline Button */}
           <button
             type="button"
-            onClick={() => wrapSelection('<u>', '</u>')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => applyInlineStyle('u')}
             className="p-1 sm:px-2 sm:py-1 rounded-lg bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-900 dark:text-white border border-stone-200 dark:border-stone-700 underline text-xs transition active:scale-95 cursor-pointer shadow-2xs"
-            title="Подчеркнуть текст (<u>текст</u>)"
+            title="Подчеркнуть текст"
           >
             <Underline className="w-3.5 h-3.5" />
           </button>
 
-          {/* Clean Color Highlighters (Highlights text without raw HTML code tags) */}
+          {/* Clean Color Highlighters (Changes ONLY word color directly — no ==pink: syntax text) */}
           <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-stone-200 dark:border-stone-700">
             {/* Yellow Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('yellow')}
               className="w-5 h-5 rounded-full bg-yellow-300 hover:scale-110 active:scale-95 border border-yellow-500/50 transition cursor-pointer shadow-2xs"
-              title="Выделить желтым маркером"
+              title="Выделить жёлтым"
             />
 
             {/* Green Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('green')}
               className="w-5 h-5 rounded-full bg-emerald-400 hover:scale-110 active:scale-95 border border-emerald-600/50 transition cursor-pointer shadow-2xs"
-              title="Выделить зеленым маркером"
+              title="Выделить зелёным"
             />
 
             {/* Pink Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('pink')}
               className="w-5 h-5 rounded-full bg-pink-400 hover:scale-110 active:scale-95 border border-pink-600/50 transition cursor-pointer shadow-2xs"
-              title="Выделить розовым маркером"
+              title="Выделить розовым"
             />
 
             {/* Blue Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('blue')}
               className="w-5 h-5 rounded-full bg-sky-400 hover:scale-110 active:scale-95 border border-sky-600/50 transition cursor-pointer shadow-2xs"
-              title="Выделить голубым маркером"
+              title="Выделить голубым"
             />
 
             {/* Orange Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('orange')}
               className="w-5 h-5 rounded-full bg-orange-400 hover:scale-110 active:scale-95 border border-orange-600/50 transition cursor-pointer shadow-2xs"
-              title="Выделить оранжевым маркером"
+              title="Выделить оранжевым"
             />
 
             {/* Purple Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => applyColorMarker('purple')}
               className="w-5 h-5 rounded-full bg-purple-400 hover:scale-110 active:scale-95 border border-purple-600/50 transition cursor-pointer shadow-2xs"
-              title="Выделить сиреневым маркером"
+              title="Выделить сиреневым"
             />
 
             {/* Eraser / Remove Color Marker */}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={handleRemoveColorMarker}
               className="p-1 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700 transition cursor-pointer shadow-2xs ml-0.5"
               title="Снять выделение цвета с текста"
@@ -2568,55 +2949,6 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   </div>
                 )}
 
-                {/* Invisible Typography Mirror for exact per-line wrapped height calculation */}
-                {!isPreviewMode && (
-                  <div
-                    ref={mirrorRef}
-                    aria-hidden="true"
-                    style={{
-                      lineHeight: `${currentFont.lineHeight}px`,
-                      fontSize: `${currentFont.size}px`,
-                      paddingTop: '14px',
-                      wordBreak: 'normal',
-                      overflowWrap: 'break-word',
-                    }}
-                    className="pointer-events-none invisible absolute top-0 left-16 right-2 sm:right-3 font-mono font-medium whitespace-pre-wrap select-none p-0 m-0 border-0"
-                  >
-                    {rawLines.map((line, idx) => (
-                      <div key={idx}>{line.length > 0 ? line : '\u00A0'}</div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Live Highlight Backdrop Layer (renders markers, bold, italic, underline & strikethrough directly under cursor) */}
-                {!isPreviewMode && (
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      lineHeight: `${currentFont.lineHeight}px`,
-                      fontSize: `${currentFont.size}px`,
-                      paddingTop: '14px',
-                      paddingBottom: '144px',
-                      wordBreak: 'normal',
-                      overflowWrap: 'break-word',
-                    }}
-                    className="pointer-events-none absolute top-0 left-16 right-2 sm:right-3 font-mono font-medium whitespace-pre-wrap select-none text-stone-900 dark:text-stone-100 p-0 m-0 border-0 z-0"
-                  >
-                    {rawLines.map((line, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          minHeight: `${currentFont.lineHeight}px`,
-                          lineHeight: `${currentFont.lineHeight}px`,
-                        }}
-                        dangerouslySetInnerHTML={{
-                          __html: renderLiveBackdropLineHtml(line),
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-
                 {isPreviewMode ? (
                   <div
                     ref={previewRef}
@@ -2644,39 +2976,35 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     })}
                   </div>
                 ) : (
-                  <textarea
-                    ref={textareaRef}
-                    onFocus={() => setIsTextareaFocused(true)}
-                    onBlur={() => setIsTextareaFocused(false)}
-                    onKeyDown={handleTextareaKeyDown}
-                    onScroll={(e) => {
-                      if (e.currentTarget.scrollTop !== 0) {
-                        e.currentTarget.scrollTop = 0;
-                      }
-                    }}
-                    value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    placeholder={
+                  <div
+                    ref={richEditorRef}
+                    contentEditable
+                    suppressContentEditableWarning
+                    role="textbox"
+                    aria-multiline="true"
+                    data-empty={content.length === 0 ? 'true' : 'false'}
+                    data-placeholder={
                       category === 'payment'
                         ? `Учет финансов в тетрадке:\n=== Доходы ===\n+ Зарплата: 95 000 руб\n+ Премия: 15 000\n\n=== Расходы ===\n- Аренда: 35 000 руб\n- Продукты: 18 500\n- Коммуналка: 4 500\n\nОстаток в итоге:`
                         : category === 'shopping'
-                        ? `Список продуктов в тетрадке:\n- [ ] Молоко 3.2% 2 л\n- [ ] Сыр 400 г\n- [ ] Хлеб 1 шт\n- [ ] Кофе 1 пачка`
+                        ? `Список продуктов в тетрадке:\nМолоко 3.2% 2 л\nСыр 400 г\nХлеб 1 шт`
                         : category === 'event'
                         ? `План события в тетради:\n14:00 — Встреча с коллегами\nКофе-брейк: 450 * 4\nПодготовить отчет и слайды`
                         : `Заметки в тетрадке и быстрый расчет:\nАренда: 35000 руб\nСвет + вода: 2400 + 1350\nОбед: 450 * 2\nИтого к оплате:`
                     }
+                    onFocus={() => setIsTextareaFocused(true)}
+                    onBlur={() => setIsTextareaFocused(false)}
+                    onInput={() => syncMarkdownFromRichEditor()}
+                    onKeyDown={handleRichKeyDown}
+                    onPaste={handleRichPaste}
                     style={{
                       lineHeight: `${currentFont.lineHeight}px`,
                       fontSize: `${currentFont.size}px`,
                       paddingTop: '14px',
                       paddingBottom: '144px',
-                      paddingLeft: 0,
-                      paddingRight: 0,
-                      height: `${textareaHeight}px`,
-                      wordBreak: 'normal',
-                      overflowWrap: 'break-word',
+                      minHeight: `${Math.max(sheetViewportHeight, 320)}px`,
                     }}
-                    className="relative z-10 block w-full bg-transparent resize-none focus:outline-none font-mono selectable-text text-transparent caret-stone-900 dark:caret-stone-100 selection:bg-amber-400/35 selection:text-transparent placeholder-stone-500/70 dark:placeholder-stone-400 font-medium overflow-hidden m-0 border-0"
+                    className="rich-editor w-full bg-transparent font-mono selectable-text text-stone-900 dark:text-stone-100 font-medium m-0 border-0 caret-amber-600 dark:caret-amber-400"
                   />
                 )}
               </div>

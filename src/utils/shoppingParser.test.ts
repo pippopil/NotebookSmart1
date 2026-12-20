@@ -7,11 +7,11 @@ import {
   extractShoppingItems,
 } from './shoppingParser';
 import {
-  renderLiveBackdropLineHtml,
+  markdownToRichDocumentHtml,
   renderPreviewLineHtml,
 } from './noteHighlight';
 
-describe('shopping checklist helpers & live highlighting', () => {
+describe('shopping checklist helpers & zero-syntax rich highlighting', () => {
   it('parses all supported checklist bullet variants', () => {
     expect(parseChecklistLine('- [ ] Молоко 1 л')).toEqual({
       leadingIndent: '',
@@ -75,16 +75,27 @@ describe('shopping checklist helpers & live highlighting', () => {
     expect(starterItems.every((i) => !i.isCompleted)).toBe(true);
   });
 
-  it('renders safe live backdrop highlight markup without stripping text characters', () => {
-    const highlighted = renderLiveBackdropLineHtml('Купить ==yellow:молоко== и **хлеб**');
-    expect(highlighted).toContain('<mark class="live-marker-yellow">молоко</mark>');
-    expect(highlighted).toContain('<span class="live-bold">хлеб</span>');
-    expect(highlighted).toContain('<span class="live-syntax">==yellow:</span>');
+  it('renders zero-syntax rich editor HTML with colored words and no visible markdown tokens', () => {
+    const html = markdownToRichDocumentHtml(
+      '==pink:Кредиты==\nКупить ==yellow:молоко== и **хлеб** *свежий* <u>важно</u>\n- [ ] Яблоки\n- [x] Сыр твёрдый'
+    );
+    expect(html).toContain('<mark class="marker-pink" data-marker="pink">Кредиты</mark>');
+    expect(html).toContain('<mark class="marker-yellow" data-marker="yellow">молоко</mark>');
+    expect(html).toContain('<strong>хлеб</strong>');
+    expect(html).toContain('<em>свежий</em>');
+    expect(html).toContain('<u>важно</u>');
+    expect(html).toContain('data-checklist="open"');
+    expect(html).toContain('data-checklist="done"');
 
-    const doneLine = renderLiveBackdropLineHtml('- [x] Сыр твёрдый');
-    expect(doneLine).toContain('live-checklist-done');
+    // No raw syntax markers should leak into editor display
+    expect(html).not.toContain('==pink:');
+    expect(html).not.toContain('==yellow:');
+    expect(html).not.toContain('==');
+    expect(html).not.toContain('**');
+    expect(html).not.toContain('- [ ]');
+    expect(html).not.toContain('- [x]');
 
-    const xssLine = renderLiveBackdropLineHtml('==green:<script>alert(1)</script>==');
+    const xssLine = markdownToRichDocumentHtml('==green:<script>alert(1)</script>==');
     expect(xssLine).not.toContain('<script>');
     expect(xssLine).toContain('&lt;script&gt;');
   });
@@ -93,7 +104,7 @@ describe('shopping checklist helpers & live highlighting', () => {
     const bought = renderPreviewLineHtml('- [x] Масло ==pink:срочно==');
     expect(bought).not.toContain('- [x]');
     expect(bought).toContain('line-through');
-    expect(bought).toContain('<mark class="marker-pink">срочно</mark>');
+    expect(bought).toContain('<mark class="marker-pink" data-marker="pink">срочно</mark>');
 
     const unbought = renderPreviewLineHtml('- [ ] Чай');
     expect(unbought).toBe('Чай');
