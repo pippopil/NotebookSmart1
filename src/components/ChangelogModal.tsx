@@ -208,7 +208,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
         <div className="px-5 py-3.5 bg-[#fcfaf7] dark:bg-stone-950 border-t border-amber-900/10 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-2.5">
             <a
-              href="https://github.com/pippopil/NotebookSmart/releases/latest"
+              href="https://github.com/pippopil/NotebookSmart1/releases/latest"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition active:scale-95"
@@ -218,7 +218,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
             </a>
 
             <a
-              href="https://github.com/pippopil/NotebookSmart/releases"
+              href="https://github.com/pippopil/NotebookSmart1/releases"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 hover:underline transition hidden sm:inline-flex"

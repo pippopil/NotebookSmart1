@@ -425,7 +425,7 @@ export function formatShoppingListForSharing(items: ShoppingItem[], noteTitle: s
 
   const estSum = items.reduce((sum, item) => sum + (item.estimatedPriceRub || 0), 0);
   text += `\nОриентировочная сумма: ~${estSum} ₽\n`;
-  text += `Открыто в NotebookSmart: https://github.com/pippopil/NotebookSmart`;
+  text += `Открыто в NotebookSmart: https://github.com/pippopil/NotebookSmart1`;
 
   return text;
 }

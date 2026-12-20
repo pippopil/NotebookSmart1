@@ -662,13 +662,13 @@ export const AboutView: React.FC<AboutViewProps> = ({
               Репозиторий проекта
             </span>
             <a
-              href="https://github.com/pippopil/NotebookSmart"
+              href="https://github.com/pippopil/NotebookSmart1"
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-400 hover:underline"
             >
               <Github className="w-4 h-4" />
-              <span>github.com/pippopil/NotebookSmart</span>
+              <span>github.com/pippopil/NotebookSmart1</span>
               <ExternalLink className="w-3 h-3 ml-auto opacity-70" />
             </a>
           </div>

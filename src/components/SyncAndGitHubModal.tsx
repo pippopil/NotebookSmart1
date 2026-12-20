@@ -187,13 +187,13 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
           </div>
 
           <a
-            href="https://github.com/pippopil/NotebookSmart"
+            href="https://github.com/pippopil/NotebookSmart1"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-stone-800 hover:bg-amber-100/80 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-amber-200/80 dark:border-stone-700 text-xs font-semibold transition active:scale-95 shrink-0 self-start sm:self-auto"
           >
             <Github className="w-4 h-4 text-stone-900 dark:text-white" />
-            <span>pippopil/NotebookSmart</span>
+            <span>pippopil/NotebookSmart1</span>
             <ExternalLink className="w-3.5 h-3.5 text-stone-400" />
           </a>
         </div>
@@ -591,7 +591,7 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
               </h3>
             </div>
             <p className="text-xs text-stone-600 dark:text-stone-400 mb-4 leading-relaxed">
-              В проекте уже настроен файл рабочего процесса <code>.github/workflows/android-build.yml</code>. При каждом пуше в ветку <code>main</code> репозитория <a href="https://github.com/pippopil/NotebookSmart" target="_blank" rel="noopener noreferrer" className="text-amber-600 dark:text-amber-400 underline font-medium">https://github.com/pippopil/NotebookSmart</a> GitHub Actions автоматически собирает Android APK и PWA артефакты!
+              В проекте уже настроен файл рабочего процесса <code>.github/workflows/android-build.yml</code>. При каждом пуше в ветку <code>main</code> репозитория <a href="https://github.com/pippopil/NotebookSmart1" target="_blank" rel="noopener noreferrer" className="text-amber-600 dark:text-amber-400 underline font-medium">https://github.com/pippopil/NotebookSmart1</a> GitHub Actions автоматически собирает Android APK и PWA артефакты!
             </p>
 
             {/* Workflow preview */}
@@ -649,7 +649,7 @@ jobs:
                 </div>
 
                 <a
-                  href="https://github.com/pippopil/NotebookSmart/releases/latest"
+                  href="https://github.com/pippopil/NotebookSmart1/releases/latest"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow-xs flex items-center gap-1 shrink-0 self-start sm:self-auto"
@@ -664,7 +664,7 @@ jobs:
                 <span>Как устроена сборка в репозитории:</span>
               </h4>
               <ol className="list-decimal list-inside space-y-1 text-stone-600 dark:text-stone-400 pl-1">
-                <li>Откройте вкладку <strong>Actions</strong> в <a href="https://github.com/pippopil/NotebookSmart/actions" target="_blank" rel="noopener noreferrer" className="text-amber-600 dark:text-amber-400 underline font-medium">pippopil/NotebookSmart</a>.</li>
+                <li>Откройте вкладку <strong>Actions</strong> в <a href="https://github.com/pippopil/NotebookSmart1/actions" target="_blank" rel="noopener noreferrer" className="text-amber-600 dark:text-amber-400 underline font-medium">pippopil/NotebookSmart1</a>.</li>
                 <li>При каждом коммите запускается <strong>Build NotebookSmart Android APK & PWA</strong>.</li>
                 <li>Gradle компилирует <strong>NotebookSmart-debug.apk</strong> и загружает его в раздел <strong>Artifacts</strong>.</li>
                 <li>При публикации тегов и релизов workflow автоматически прикрепляет файл <code>.apk</code> к релизу!</li>
@@ -695,7 +695,7 @@ jobs:
               </div>
 
               <a
-                href="https://github.com/pippopil/NotebookSmart/releases"
+                href="https://github.com/pippopil/NotebookSmart1/releases"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-stone-800 hover:bg-amber-100 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 text-xs font-semibold border border-amber-200 dark:border-stone-700 transition"

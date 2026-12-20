@@ -207,11 +207,11 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* GitHub Action repo link button */}
           <a
-            href="https://github.com/pippopil/NotebookSmart"
+            href="https://github.com/pippopil/NotebookSmart1"
             target="_blank"
             rel="noopener noreferrer"
             className="p-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white border border-stone-200 dark:border-stone-700 transition"
-            title="GitHub: pippopil/NotebookSmart"
+            title="GitHub: pippopil/NotebookSmart1"
           >
             <Github className="w-4 h-4" />
           </a>

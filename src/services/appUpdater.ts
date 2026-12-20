@@ -7,7 +7,7 @@ import { APP_VERSION } from '../version';
  */
 
 const GITHUB_RELEASES_API =
-  'https://api.github.com/repos/pippopil/NotebookSmart/releases/latest';
+  'https://api.github.com/repos/pippopil/NotebookSmart1/releases/latest';
 
 export interface UpdateStatus {
   isChecking: boolean;
@@ -150,7 +150,7 @@ export async function checkAndApplyAppUpdate(): Promise<UpdateCheckResult> {
           releaseUrl =
             typeof data?.html_url === 'string'
               ? data.html_url
-              : 'https://github.com/pippopil/NotebookSmart/releases/latest';
+              : 'https://github.com/pippopil/NotebookSmart1/releases/latest';
           if (Array.isArray(data?.assets)) {
             const apkAsset = data.assets.find(
               (a: any) =>
