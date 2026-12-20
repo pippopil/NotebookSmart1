@@ -179,15 +179,22 @@ export const AboutView: React.FC<AboutViewProps> = ({
     nativeHaptic('light');
   };
 
+  const [updateDownloadUrl, setUpdateDownloadUrl] = useState<string | null>(null);
+
   const handleUpdate = async () => {
     setIsUpdating(true);
+    setUpdateDownloadUrl(null);
     setUpdateMessage('Проверка новой версии в репозитории...');
     const res = await checkAndApplyAppUpdate();
     setUpdateMessage(res.message);
     setIsUpdating(false);
-    setTimeout(() => {
-      setUpdateMessage(null);
-    }, 4000);
+    if (res.hasNewVersion && (res.apkUrl || res.releaseUrl)) {
+      setUpdateDownloadUrl(res.apkUrl || res.releaseUrl || null);
+    } else {
+      setTimeout(() => {
+        setUpdateMessage(null);
+      }, 5000);
+    }
   };
 
   // Export all user data as backup JSON
@@ -305,8 +312,19 @@ export const AboutView: React.FC<AboutViewProps> = ({
           </div>
 
           {updateMessage && (
-            <div className="mt-3.5 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-900 dark:text-emerald-300 text-xs font-medium animate-in fade-in">
-              {updateMessage}
+            <div className="mt-3.5 px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-900 dark:text-emerald-300 text-xs font-medium animate-in fade-in flex flex-wrap items-center justify-center gap-2">
+              <span>{updateMessage}</span>
+              {updateDownloadUrl && (
+                <a
+                  href={updateDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition"
+                >
+                  <span>Скачать APK</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
             </div>
           )}
         </div>

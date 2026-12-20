@@ -43,7 +43,7 @@ public class AndroidNativeBridge {
 
     @JavascriptInterface
     public String getNativeVersion() {
-        return "Enhanced-Hybrid v2.0.4";
+        return "Enhanced-Hybrid v2.0.5";
     }
 
     /**

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { APP_VERSION, APP_RELEASE_DATE, RELEASES_HISTORY } from '../version';
 import { AppLogo } from './AppLogo';
+import { checkAndApplyAppUpdate } from '../services/appUpdater';
 import {
   X,
   Calendar,
@@ -22,22 +23,22 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
   const [expandedVersion, setExpandedVersion] = useState<string>(APP_VERSION);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [availableDownloadUrl, setAvailableDownloadUrl] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleCheckUpdate = () => {
+  const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateMsg(null);
-    setTimeout(() => {
-      setCheckingUpdate(false);
-      if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then((regs) => {
-          regs.forEach((r) => r.update());
-        });
-      }
-      setUpdateMsg('У вас установлена самая актуальная версия v' + APP_VERSION);
-      setTimeout(() => setUpdateMsg(null), 4000);
-    }, 900);
+    setAvailableDownloadUrl(null);
+    const res = await checkAndApplyAppUpdate();
+    setCheckingUpdate(false);
+    setUpdateMsg(res.message);
+    if (res.hasNewVersion && (res.apkUrl || res.releaseUrl)) {
+      setAvailableDownloadUrl(res.apkUrl || res.releaseUrl || null);
+    } else {
+      setTimeout(() => setUpdateMsg(null), 5000);
+    }
   };
 
   return (
@@ -88,8 +89,19 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
         </div>
 
         {updateMsg && (
-          <div className="px-5 py-2 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-xs font-medium text-center border-b border-emerald-200 dark:border-emerald-500/30 shrink-0 animate-in fade-in">
-            {updateMsg}
+          <div className="px-5 py-2.5 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-xs font-medium text-center border-b border-emerald-200 dark:border-emerald-500/30 shrink-0 animate-in fade-in flex flex-wrap items-center justify-center gap-2">
+            <span>{updateMsg}</span>
+            {availableDownloadUrl && (
+              <a
+                href={availableDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition"
+              >
+                <span>Скачать обновление</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </div>
         )}
 
