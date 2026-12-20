@@ -469,8 +469,15 @@ public class AndroidNativeBridge {
             File dir = new File(activity.getExternalFilesDir(null), "Backups");
             File file = new File(dir, fileName);
             if (!file.exists()) return null;
-            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-            return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(file);
+                 java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = fis.read(buffer)) != -1) {
+                    bos.write(buffer, 0, read);
+                }
+                return new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            }
         } catch (Exception e) {
             return null;
         }
