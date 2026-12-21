@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   parseChecklistLine,
   toggleChecklistLineAtIndex,
+  appendChecklistItemLine,
   appendShoppingItemLine,
   STARTER_SHOPPING_CONTENT,
+  STARTER_TODO_CONTENT,
   extractShoppingItems,
 } from './shoppingParser';
 import {
@@ -73,6 +75,19 @@ describe('shopping checklist helpers & zero-syntax rich highlighting', () => {
     const starterItems = extractShoppingItems(STARTER_SHOPPING_CONTENT);
     expect(starterItems.length).toBeGreaterThanOrEqual(4);
     expect(starterItems.every((i) => !i.isCompleted)).toBe(true);
+
+    expect(appendChecklistItemLine('- [ ] Позвонить врачу', 'Купить билеты')).toBe(
+      '- [ ] Позвонить врачу\n- [ ] Купить билеты'
+    );
+    const todoLines = STARTER_TODO_CONTENT.split('\n')
+      .map((line) => parseChecklistLine(line))
+      .filter(Boolean);
+    expect(todoLines.length).toBeGreaterThanOrEqual(4);
+    expect(todoLines.every((i) => !i!.isCompleted)).toBe(true);
+
+    const doneTodo = toggleChecklistLineAtIndex(STARTER_TODO_CONTENT, 1);
+    expect(doneTodo?.nextCompleted).toBe(true);
+    expect(doneTodo?.content.split('\n')[1]).toContain('- [x] ');
   });
 
   it('renders zero-syntax rich editor HTML with colored words and no visible markdown tokens', () => {

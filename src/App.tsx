@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import type { User } from 'firebase/auth';
 import { Note, SyncStatus, ArchivedBudgetMonth, ArchivedShoppingTrip, SecurityConfig, NoteCategory, EventCategory } from './types';
-import { STARTER_SHOPPING_CONTENT } from './utils/shoppingParser';
+import { STARTER_SHOPPING_CONTENT, STARTER_TODO_CONTENT } from './utils/shoppingParser';
 import {
   loadNotes,
   saveNotes,
@@ -85,6 +85,7 @@ import { CalendarMonthWidget } from './components/CalendarMonthWidget';
 import { detectCountryFromTimezone } from './services/holidays';
 import { TimezoneMode, getSavedTimezoneMode, saveTimezoneMode, getActiveTodayDateStr } from './services/timezone';
 import { APP_VERSION } from './version';
+import { checkAndApplyAppUpdate } from './services/appUpdater';
 import { extractShoppingItems } from './utils/shoppingParser';
 import {
   Plus,
@@ -147,6 +148,16 @@ export default function App() {
     };
     window.addEventListener('notebook_migration_error', handleMigrationError);
     return () => window.removeEventListener('notebook_migration_error', handleMigrationError);
+  }, []);
+
+  // Automatically check for new GitHub releases shortly after launch when online
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void checkAndApplyAppUpdate({ silent: true });
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
   }, []);
 
   const handleGlobalAutoCalculateChange = (enabled: boolean) => {
@@ -828,11 +839,11 @@ export default function App() {
     return () => unsub();
   }, [authReady, firebaseUser, activeUid, autoSyncEnabled, isOnline, formatSyncErrorMessage]);
 
-  // Count pending shopping items
-  // Count pending shopping items
+  // Count pending shopping items (shopping notes only so to-do lists don't inflate the cart badge)
   const pendingShoppingCount = useMemo(() => {
     let pending = 0;
     notes.forEach((n) => {
+      if (n.category !== 'shopping') return;
       const items = extractShoppingItems(n.content);
       pending += items.filter((i) => !i.isCompleted).length;
     });
@@ -903,11 +914,14 @@ export default function App() {
     defaultTitle?: string,
     eventDate?: string,
     eventTime?: string,
-    eventCategory?: EventCategory
+    eventCategory?: EventCategory,
+    initialContentOverride?: string
   ) => {
     triggerHaptic();
     const initialContent =
-      category === 'shopping'
+      initialContentOverride !== undefined
+        ? initialContentOverride
+        : category === 'shopping'
         ? STARTER_SHOPPING_CONTENT
         : category === 'event'
         ? `План события:\n14:00 — Встреча\nКофе-брейк: 350 * 3\nПодготовить материалы`
@@ -1703,6 +1717,9 @@ export default function App() {
           setActiveTab(tab);
         }}
         onNewNote={(cat) => handleCreateNewNote(cat)}
+        onNewTodoList={() =>
+          handleCreateNewNote('note', 'Список дел', undefined, undefined, undefined, STARTER_TODO_CONTENT)
+        }
         onOpenTemplates={() => setIsTemplatesOpen(true)}
         pendingShoppingCount={pendingShoppingCount}
         upcomingEventsCount={upcomingEventsCount}

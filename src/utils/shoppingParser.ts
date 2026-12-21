@@ -444,6 +444,13 @@ export const STARTER_SHOPPING_CONTENT = `Список покупок:
 - [ ] Яйца куриные 10 шт
 - [ ] Овощи и фрукты`;
 
+export const STARTER_TODO_CONTENT = `Список дел:
+- [ ] Разобрать почту и сообщения
+- [ ] Закончить важную задачу
+- [ ] Позвонить по делам
+- [ ] Проверить планы на завтра
+- [ ] Уделить время отдыху`;
+
 /**
  * Parses a single line if it is a checklist item (supports -, *, +, •, or bare [ ] / [x]).
  */
@@ -484,12 +491,19 @@ export function toggleChecklistLineAtIndex(
 }
 
 /**
- * Appends a new unchecked shopping item line to note content.
+ * Appends a new unchecked checklist item line (shopping or to-do) to note content.
  */
-export function appendShoppingItemLine(content: string, itemText = ''): string {
+export function appendChecklistItemLine(content: string, itemText = ''): string {
   const safeText = itemText.trim();
   const nextLine = safeText ? `- [ ] ${safeText}` : '- [ ] ';
   if (!content.trim()) return nextLine;
   return content.endsWith('\n') ? `${content}${nextLine}` : `${content}\n${nextLine}`;
+}
+
+/**
+ * Appends a new unchecked shopping item line to note content.
+ */
+export function appendShoppingItemLine(content: string, itemText = ''): string {
+  return appendChecklistItemLine(content, itemText);
 }
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { NoteCategory, PaperStyleType } from '../types';
-import { STARTER_SHOPPING_CONTENT } from '../utils/shoppingParser';
+import { STARTER_SHOPPING_CONTENT, STARTER_TODO_CONTENT } from '../utils/shoppingParser';
 import {
   X,
   Sparkles,
@@ -75,6 +75,17 @@ export const EVERYDAY_TEMPLATES: NoteTemplate[] = [
     iconColor: 'text-emerald-700 dark:text-emerald-300',
     iconBg: 'bg-emerald-100 dark:bg-emerald-500/20',
     content: STARTER_SHOPPING_CONTENT,
+  },
+  {
+    id: 'tpl-todo-quick',
+    title: 'Список дел (зелёные кружки)',
+    category: 'note',
+    paperStyle: 'grid',
+    description: 'Быстрый список задач: нажмите зелёный кружок → станет красным и зачеркнётся',
+    icon: CheckSquare,
+    iconColor: 'text-sky-700 dark:text-sky-300',
+    iconBg: 'bg-sky-100 dark:bg-sky-500/20',
+    content: STARTER_TODO_CONTENT,
   },
   {
     id: 'tpl-budget-monthly',

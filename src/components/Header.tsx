@@ -6,7 +6,11 @@ import { AppLogo } from './AppLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { APP_VERSION } from '../version';
 
-import { checkAndApplyAppUpdate } from '../services/appUpdater';
+import {
+  checkAndApplyAppUpdate,
+  subscribeToAppUpdates,
+  GITHUB_RELEASES_PAGE,
+} from '../services/appUpdater';
 
 interface HeaderProps {
   syncStatus: SyncStatus;
@@ -40,14 +44,50 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [isUpdatingApp, setIsUpdatingApp] = React.useState(false);
   const [updateFeedback, setUpdateFeedback] = React.useState<string | null>(null);
+  const [updateDownloadUrl, setUpdateDownloadUrl] = React.useState<string | null>(null);
+  const [updateHasError, setUpdateHasError] = React.useState(false);
+  const dismissTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return subscribeToAppUpdates((status) => {
+      setIsUpdatingApp(status.isChecking);
+      if (status.isUpdateAvailable && status.message) {
+        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+        setUpdateHasError(false);
+        setUpdateFeedback(status.message);
+        setUpdateDownloadUrl(status.apkUrl || status.releaseUrl || GITHUB_RELEASES_PAGE);
+      }
+    });
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+    };
+  }, []);
 
   const handleTriggerUpdate = async () => {
+    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
     setIsUpdatingApp(true);
+    setUpdateHasError(false);
+    setUpdateDownloadUrl(null);
     setUpdateFeedback('Проверка обновлений...');
     const res = await checkAndApplyAppUpdate();
     setUpdateFeedback(res.message);
+    setUpdateHasError(!res.success);
     setIsUpdatingApp(false);
-    setTimeout(() => setUpdateFeedback(null), 3500);
+    if (res.hasNewVersion) {
+      setUpdateDownloadUrl(res.apkUrl || res.releaseUrl || GITHUB_RELEASES_PAGE);
+    } else if (!res.success) {
+      setUpdateDownloadUrl(res.releaseUrl || GITHUB_RELEASES_PAGE);
+      dismissTimerRef.current = setTimeout(() => {
+        setUpdateFeedback(null);
+        setUpdateDownloadUrl(null);
+        setUpdateHasError(false);
+      }, 7000);
+    } else {
+      dismissTimerRef.current = setTimeout(() => setUpdateFeedback(null), 5000);
+    }
   };
 
   return (
@@ -243,17 +283,41 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Floating in-app update feedback banner */}
       {updateFeedback && (
         <div className="max-w-4xl mx-auto mt-2">
-          <div className="px-3 py-1.5 rounded-xl bg-emerald-500/15 dark:bg-emerald-950/60 border border-emerald-400/40 text-emerald-900 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between animate-fade-in shadow-xs">
-            <div className="flex items-center gap-1.5">
-              <RefreshCw className={`w-3.5 h-3.5 ${isUpdatingApp ? 'animate-spin' : ''}`} />
+          <div
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 animate-fade-in shadow-xs ${
+              updateHasError
+                ? 'bg-amber-500/15 dark:bg-amber-950/60 border-amber-400/50 text-amber-900 dark:text-amber-200'
+                : 'bg-emerald-500/15 dark:bg-emerald-950/60 border-emerald-400/40 text-emerald-900 dark:text-emerald-300'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isUpdatingApp ? 'animate-spin' : ''}`} />
               <span>{updateFeedback}</span>
             </div>
-            <button
-              onClick={() => setUpdateFeedback(null)}
-              className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 text-xs p-0.5"
-            >
-              ✕
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {updateDownloadUrl && (
+                <a
+                  href={updateDownloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                >
+                  <span>{updateHasError ? 'Открыть GitHub' : 'Скачать APK'}</span>
+                </a>
+              )}
+              <button
+                onClick={() => {
+                  if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+                  setUpdateFeedback(null);
+                  setUpdateDownloadUrl(null);
+                  setUpdateHasError(false);
+                }}
+                className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 text-xs p-0.5 cursor-pointer"
+                aria-label="Закрыть уведомление об обновлении"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         </div>
       )}

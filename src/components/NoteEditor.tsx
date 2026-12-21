@@ -5,8 +5,9 @@ import {
   extractShoppingItems,
   parseChecklistLine,
   toggleChecklistLineAtIndex,
-  appendShoppingItemLine,
+  appendChecklistItemLine,
   STARTER_SHOPPING_CONTENT,
+  STARTER_TODO_CONTENT,
 } from '../utils/shoppingParser';
 import {
   MarkerColor,
@@ -363,6 +364,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     [checklistLinesMeta]
   );
 
+  const isShoppingChecklist = category === 'shopping';
+
   // Toggle green <-> red circle button on any checklist line directly in editor or preview
   const handleToggleChecklistLine = useCallback(
     (lineIdx: number) => {
@@ -370,14 +373,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       if (!toggled) return;
       triggerHaptic(toggled.nextCompleted ? 18 : 10);
       setContent(toggled.content);
-      if (toggled.nextCompleted) {
-        setCopiedText('Куплено');
+      if (isShoppingChecklist) {
+        setCopiedText(toggled.nextCompleted ? 'Куплено' : 'Снова к покупке');
       } else {
-        setCopiedText('Снова к покупке');
+        setCopiedText(toggled.nextCompleted ? 'Выполнено' : 'Вернуто в дела');
       }
       setTimeout(() => setCopiedText(null), 1300);
     },
-    [content]
+    [content, isShoppingChecklist]
   );
 
   // Helper: ensure caret sits at the end of a specific .rich-line div
@@ -423,15 +426,12 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     return () => document.removeEventListener('selectionchange', handleSelectionChange);
   }, []);
 
-  // Quick-add a new shopping item line with a green circle button
-  const handleAddShoppingItem = useCallback(() => {
+  // Quick-add a new checklist item line (shopping item or to-do task) with a green circle button
+  const handleAddChecklistItem = useCallback(() => {
     triggerHaptic(12);
-    const nextContent = appendShoppingItemLine(content, '');
+    const nextContent = appendChecklistItemLine(content, '');
     lastSyncedMarkdownRef.current = null;
     setContent(nextContent);
-    if (category === 'note') {
-      setCategory('shopping');
-    }
     setIsPreviewMode(false);
     setTimeout(() => {
       const el = richEditorRef.current;
@@ -443,13 +443,20 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }
       }
     }, 25);
-  }, [content, category, focusRichLineEnd]);
+  }, [content, focusRichLineEnd]);
 
   // Apply quick starter template inside a brand-new blank note
   const handleApplyStarterTemplate = useCallback(
-    (target: 'note' | 'shopping' | 'payment' | 'event') => {
+    (target: 'note' | 'todo' | 'shopping' | 'payment' | 'event') => {
       triggerHaptic(15);
       lastSyncedMarkdownRef.current = null;
+      if (target === 'todo') {
+        setCategory('note');
+        setTitle((prev) => prev.trim() ? prev : 'Список дел');
+        setContent(STARTER_TODO_CONTENT);
+        setIsPreviewMode(false);
+        return;
+      }
       if (target === 'shopping') {
         setCategory('shopping');
         setTitle((prev) => prev.trim() ? prev : 'Список покупок');
@@ -2075,6 +2082,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => handleApplyStarterTemplate('todo')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 ring-1 ring-white/80 shrink-0" />
+              <span>Список дел</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleApplyStarterTemplate('payment')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100/70 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 text-xs font-semibold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -2551,21 +2566,29 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             </div>
           </div>
 
-          {/* Quick Add Shopping Item (+ green circle row) */}
+          {/* Quick Add Checklist Item (+ green circle row: Товар for shopping, Дело for notes/events) */}
           <div className="flex items-center gap-1.5 ml-1 pl-1.5 border-l border-stone-200 dark:border-stone-700">
             <button
               type="button"
-              onClick={handleAddShoppingItem}
+              onClick={handleAddChecklistItem}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-700/70 text-[11px] font-bold transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
-              title="Добавить пункт списка покупок с зелёной кнопкой-кружком"
+              title={
+                isShoppingChecklist
+                  ? 'Добавить пункт списка покупок с зелёной кнопкой-кружком'
+                  : 'Добавить дело с зелёной кнопкой-кружком'
+              }
             >
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>+ Товар</span>
+              <span>{isShoppingChecklist ? '+ Товар' : '+ Дело'}</span>
             </button>
             {totalChecklistCount > 0 && (
               <span
                 className="text-[11px] font-mono font-semibold text-stone-600 dark:text-stone-400 whitespace-nowrap tabular-nums"
-                title={`Куплено ${completedChecklistCount} из ${totalChecklistCount}`}
+                title={
+                  isShoppingChecklist
+                    ? `Куплено ${completedChecklistCount} из ${totalChecklistCount}`
+                    : `Выполнено ${completedChecklistCount} из ${totalChecklistCount}`
+                }
               >
                 {completedChecklistCount}/{totalChecklistCount}
               </span>
@@ -2920,14 +2943,22 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handleToggleChecklistLine(idx)}
                                 aria-label={
-                                  itemMeta.isCompleted
-                                    ? 'Куплено — вернуть в список покупок'
-                                    : 'Отметить товар как купленный'
+                                  isShoppingChecklist
+                                    ? itemMeta.isCompleted
+                                      ? 'Куплено — вернуть в список покупок'
+                                      : 'Отметить товар как купленный'
+                                    : itemMeta.isCompleted
+                                    ? 'Выполнено — вернуть в список дел'
+                                    : 'Отметить дело как выполненное'
                                 }
                                 title={
-                                  itemMeta.isCompleted
-                                    ? 'Куплено (красный) — нажмите, чтобы вернуть'
-                                    : 'Не куплено (зелёный) — нажмите, когда купите'
+                                  isShoppingChecklist
+                                    ? itemMeta.isCompleted
+                                      ? 'Куплено (красный) — нажмите, чтобы вернуть'
+                                      : 'Не куплено (зелёный) — нажмите, когда купите'
+                                    : itemMeta.isCompleted
+                                    ? 'Выполнено (красный) — нажмите, чтобы вернуть'
+                                    : 'Не выполнено (зелёный) — нажмите, когда сделаете'
                                 }
                                 className={`pointer-events-auto w-7 h-7 sm:w-[26px] sm:h-[26px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
                                   itemMeta.isCompleted

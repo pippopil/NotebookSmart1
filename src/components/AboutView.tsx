@@ -6,7 +6,11 @@ import {
   RELEASES_HISTORY,
 } from '../version';
 import { AppLogo } from './AppLogo';
-import { checkAndApplyAppUpdate } from '../services/appUpdater';
+import {
+  checkAndApplyAppUpdate,
+  subscribeToAppUpdates,
+  GITHUB_RELEASES_PAGE,
+} from '../services/appUpdater';
 import { Note } from '../types';
 import {
   ShieldCheck,
@@ -180,16 +184,31 @@ export const AboutView: React.FC<AboutViewProps> = ({
   };
 
   const [updateDownloadUrl, setUpdateDownloadUrl] = useState<string | null>(null);
+  const [updateHasError, setUpdateHasError] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    return subscribeToAppUpdates((status) => {
+      if (status.isUpdateAvailable && status.message) {
+        setUpdateHasError(false);
+        setUpdateMessage(status.message);
+        setUpdateDownloadUrl(status.apkUrl || status.releaseUrl || GITHUB_RELEASES_PAGE);
+      }
+    });
+  }, []);
 
   const handleUpdate = async () => {
     setIsUpdating(true);
+    setUpdateHasError(false);
     setUpdateDownloadUrl(null);
     setUpdateMessage('Проверка новой версии в репозитории...');
     const res = await checkAndApplyAppUpdate();
     setUpdateMessage(res.message);
+    setUpdateHasError(!res.success);
     setIsUpdating(false);
-    if (res.hasNewVersion && (res.apkUrl || res.releaseUrl)) {
-      setUpdateDownloadUrl(res.apkUrl || res.releaseUrl || null);
+    if (res.hasNewVersion) {
+      setUpdateDownloadUrl(res.apkUrl || res.releaseUrl || GITHUB_RELEASES_PAGE);
+    } else if (!res.success) {
+      setUpdateDownloadUrl(res.releaseUrl || GITHUB_RELEASES_PAGE);
     } else {
       setTimeout(() => {
         setUpdateMessage(null);
@@ -312,7 +331,13 @@ export const AboutView: React.FC<AboutViewProps> = ({
           </div>
 
           {updateMessage && (
-            <div className="mt-3.5 px-4 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-900 dark:text-emerald-300 text-xs font-medium animate-in fade-in flex flex-wrap items-center justify-center gap-2">
+            <div
+              className={`mt-3.5 px-4 py-2.5 rounded-xl border text-xs font-medium animate-in fade-in flex flex-wrap items-center justify-center gap-2 ${
+                updateHasError
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-900 dark:text-amber-200'
+                  : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-900 dark:text-emerald-300'
+              }`}
+            >
               <span>{updateMessage}</span>
               {updateDownloadUrl && (
                 <a
@@ -321,7 +346,7 @@ export const AboutView: React.FC<AboutViewProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition"
                 >
-                  <span>Скачать APK</span>
+                  <span>{updateHasError ? 'Открыть GitHub' : 'Скачать APK'}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}

@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { APP_VERSION, APP_RELEASE_DATE, RELEASES_HISTORY } from '../version';
 import { AppLogo } from './AppLogo';
-import { checkAndApplyAppUpdate } from '../services/appUpdater';
+import {
+  checkAndApplyAppUpdate,
+  subscribeToAppUpdates,
+  GITHUB_RELEASES_PAGE,
+} from '../services/appUpdater';
 import {
   X,
   Calendar,
@@ -24,18 +28,34 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [availableDownloadUrl, setAvailableDownloadUrl] = useState<string | null>(null);
+  const [updateHasError, setUpdateHasError] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    return subscribeToAppUpdates((status) => {
+      if (status.isUpdateAvailable && status.message) {
+        setUpdateHasError(false);
+        setUpdateMsg(status.message);
+        setAvailableDownloadUrl(status.apkUrl || status.releaseUrl || GITHUB_RELEASES_PAGE);
+      }
+    });
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
+    setUpdateHasError(false);
     setUpdateMsg(null);
     setAvailableDownloadUrl(null);
     const res = await checkAndApplyAppUpdate();
     setCheckingUpdate(false);
     setUpdateMsg(res.message);
-    if (res.hasNewVersion && (res.apkUrl || res.releaseUrl)) {
-      setAvailableDownloadUrl(res.apkUrl || res.releaseUrl || null);
+    setUpdateHasError(!res.success);
+    if (res.hasNewVersion) {
+      setAvailableDownloadUrl(res.apkUrl || res.releaseUrl || GITHUB_RELEASES_PAGE);
+    } else if (!res.success) {
+      setAvailableDownloadUrl(res.releaseUrl || GITHUB_RELEASES_PAGE);
     } else {
       setTimeout(() => setUpdateMsg(null), 5000);
     }
@@ -89,7 +109,13 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
         </div>
 
         {updateMsg && (
-          <div className="px-5 py-2.5 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 text-xs font-medium text-center border-b border-emerald-200 dark:border-emerald-500/30 shrink-0 animate-in fade-in flex flex-wrap items-center justify-center gap-2">
+          <div
+            className={`px-5 py-2.5 text-xs font-medium text-center border-b shrink-0 animate-in fade-in flex flex-wrap items-center justify-center gap-2 ${
+              updateHasError
+                ? 'bg-amber-50 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200 border-amber-200 dark:border-amber-500/30'
+                : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+            }`}
+          >
             <span>{updateMsg}</span>
             {availableDownloadUrl && (
               <a
@@ -98,7 +124,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition"
               >
-                <span>Скачать обновление</span>
+                <span>{updateHasError ? 'Открыть GitHub' : 'Скачать обновление'}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             )}

@@ -8,6 +8,7 @@ import {
   X,
   Archive,
   Info,
+  CheckSquare,
 } from 'lucide-react';
 import { NoteCategory } from '../types';
 
@@ -17,6 +18,7 @@ interface BottomNavProps {
   activeTab: NavTabType;
   onTabChange: (tab: NavTabType) => void;
   onNewNote: (category: NoteCategory) => void;
+  onNewTodoList?: () => void;
   onOpenTemplates?: () => void;
   pendingShoppingCount: number;
   upcomingEventsCount?: number;
@@ -26,6 +28,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onTabChange,
   onNewNote,
+  onNewTodoList,
   onOpenTemplates,
   pendingShoppingCount,
   upcomingEventsCount = 0,
@@ -97,6 +100,29 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                 <span className="text-[11px] text-stone-600 dark:text-stone-400">Зелёный кружок → красный и зачёркнуто</span>
               </div>
             </button>
+
+            {onNewTodoList && (
+              <button
+                onClick={() => {
+                  triggerHaptic();
+                  setShowQuickMenu(false);
+                  onNewTodoList();
+                }}
+                className="w-full flex items-center gap-3 p-3 rounded-2xl bg-sky-50/80 hover:bg-sky-100/90 dark:bg-sky-950/35 dark:hover:bg-sky-950/55 border border-sky-400/60 dark:border-sky-700/70 text-left transition active:scale-98 cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <CheckSquare className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-bold text-stone-900 dark:text-white">Шаблон: Список дел</span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" aria-hidden="true" />
+                  </div>
+                  <span className="text-[11px] text-stone-600 dark:text-stone-400">Зелёный кружок → красный и зачёркнуто</span>
+                </div>
+              </button>
+            )}
 
             <button
               onClick={() => handleCreateCategory('event')}

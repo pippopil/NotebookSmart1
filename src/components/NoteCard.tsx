@@ -42,7 +42,8 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   onTagClick,
   onShare,
 }) => {
-  const isShopping = note.category === 'shopping' || (note.shoppingItemsCount || 0) > 0;
+  const isShopping = note.category === 'shopping';
+  const hasTodoChecklist = !isShopping && (note.shoppingItemsCount || 0) > 0;
   const isEvent = note.category === 'event';
   const isAutoCalcEnabled = globalAutoCalculate;
   const hasIncome = (note.cachedIncome || 0) > 0;
@@ -311,6 +312,34 @@ export const NoteCard: React.FC<NoteCardProps> = ({
                 <div className="w-full bg-stone-200 dark:bg-stone-800 rounded-full h-1.5 mt-2 overflow-hidden">
                   <div
                     className="bg-emerald-600 dark:bg-emerald-500 h-1.5 rounded-full transition-all duration-300"
+                    style={{ width: `${shoppingProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* To-do list checklist indicator (green/red circles in editor) */}
+            {hasTodoChecklist && shoppingTotal > 0 && (
+              <div className="mb-3">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-100/90 dark:bg-sky-500/20 border border-sky-300 dark:border-sky-500/40 text-sky-950 dark:text-sky-300 text-xs font-semibold">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      shoppingDone === shoppingTotal ? 'bg-rose-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                  <span>
+                    Выполнено: {shoppingDone}/{shoppingTotal}
+                  </span>
+                </div>
+
+                {/* To-do progress bar */}
+                <div className="w-full bg-stone-200 dark:bg-stone-800 rounded-full h-1.5 mt-2 overflow-hidden">
+                  <div
+                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                      shoppingDone === shoppingTotal
+                        ? 'bg-rose-500 dark:bg-rose-400'
+                        : 'bg-sky-600 dark:bg-sky-500'
+                    }`}
                     style={{ width: `${shoppingProgress}%` }}
                   />
                 </div>
