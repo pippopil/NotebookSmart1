@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense, lazy } from 'react';
 import type { User } from 'firebase/auth';
 import { Note, SyncStatus, ArchivedBudgetMonth, ArchivedShoppingTrip, SecurityConfig, NoteCategory, EventCategory } from './types';
 import { STARTER_SHOPPING_CONTENT, STARTER_TODO_CONTENT } from './utils/shoppingParser';
@@ -68,23 +68,49 @@ import { useSwipeBack } from './hooks/useSwipeBack';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { VirtualizedNotesGrid } from './components/VirtualizedNotesGrid';
-import { NoteEditor } from './components/NoteEditor';
-import { ShoppingView } from './components/ShoppingView';
-import { CalculatorView } from './components/CalculatorView';
-import { EventsView } from './components/EventsView';
-import { ArchiveView } from './components/ArchiveView';
 import { LockScreen } from './components/LockScreen';
-import { SecuritySettingsModal } from './components/SecuritySettingsModal';
-import { SyncAndGitHubModal } from './components/SyncAndGitHubModal';
-import { ChangelogModal } from './components/ChangelogModal';
-import { QuickTemplatesModal, NoteTemplate } from './components/QuickTemplatesModal';
-import { ShareNoteModal } from './components/ShareNoteModal';
-import { AboutView } from './components/AboutView';
-import { AppSettingsModal } from './components/AppSettingsModal';
 import { CalendarMonthWidget } from './components/CalendarMonthWidget';
-import { detectCountryFromTimezone } from './services/holidays';
+import type { NoteTemplate } from './components/QuickTemplatesModal';
+import { detectCountryFromTimezone } from './services/countryDetect';
 import { TimezoneMode, getSavedTimezoneMode, saveTimezoneMode, getActiveTodayDateStr } from './services/timezone';
 import { APP_VERSION } from './version';
+
+const NoteEditor = lazy(() =>
+  import('./components/NoteEditor').then((m) => ({ default: m.NoteEditor }))
+);
+const ShoppingView = lazy(() =>
+  import('./components/ShoppingView').then((m) => ({ default: m.ShoppingView }))
+);
+const CalculatorView = lazy(() =>
+  import('./components/CalculatorView').then((m) => ({ default: m.CalculatorView }))
+);
+const EventsView = lazy(() =>
+  import('./components/EventsView').then((m) => ({ default: m.EventsView }))
+);
+const ArchiveView = lazy(() =>
+  import('./components/ArchiveView').then((m) => ({ default: m.ArchiveView }))
+);
+const SecuritySettingsModal = lazy(() =>
+  import('./components/SecuritySettingsModal').then((m) => ({ default: m.SecuritySettingsModal }))
+);
+const SyncAndGitHubModal = lazy(() =>
+  import('./components/SyncAndGitHubModal').then((m) => ({ default: m.SyncAndGitHubModal }))
+);
+const ChangelogModal = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
+);
+const QuickTemplatesModal = lazy(() =>
+  import('./components/QuickTemplatesModal').then((m) => ({ default: m.QuickTemplatesModal }))
+);
+const ShareNoteModal = lazy(() =>
+  import('./components/ShareNoteModal').then((m) => ({ default: m.ShareNoteModal }))
+);
+const AboutView = lazy(() =>
+  import('./components/AboutView').then((m) => ({ default: m.AboutView }))
+);
+const AppSettingsModal = lazy(() =>
+  import('./components/AppSettingsModal').then((m) => ({ default: m.AppSettingsModal }))
+);
 import { checkAndApplyAppUpdate } from './services/appUpdater';
 import { extractShoppingItems } from './utils/shoppingParser';
 import {
@@ -1330,19 +1356,21 @@ export default function App() {
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden w-full">
         {/* TAB 3: EVENTS & CALENDAR (Owns full-page flex-1 overflow-y-auto scroll container) */}
         {activeTab === 'events' ? (
-          <EventsView
-            notes={notes}
-            timezoneMode={timezoneMode}
-            onTimezoneModeChange={(newMode) => {
-              setTimezoneMode(newMode);
-              saveTimezoneMode(newMode);
-            }}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onOpenNote={handleOpenNote}
-            onCreateEvent={(title, date, time, eventCategory) => handleCreateNewNote('event', title, date, time, eventCategory)}
-            onToggleEventDone={handleToggleEventDone}
-            onImportEvents={handleImportIcsEvents}
-          />
+          <Suspense fallback={<div className="flex-1 flex items-center justify-center text-xs text-stone-500">Загрузка календаря...</div>}>
+            <EventsView
+              notes={notes}
+              timezoneMode={timezoneMode}
+              onTimezoneModeChange={(newMode) => {
+                setTimezoneMode(newMode);
+                saveTimezoneMode(newMode);
+              }}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenNote={handleOpenNote}
+              onCreateEvent={(title, date, time, eventCategory) => handleCreateNewNote('event', title, date, time, eventCategory)}
+              onToggleEventDone={handleToggleEventDone}
+              onImportEvents={handleImportIcsEvents}
+            />
+          </Suspense>
         ) : (
         <div ref={mainScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain w-full">
         <div className="max-w-4xl mx-auto px-4 py-3">
@@ -1575,11 +1603,13 @@ export default function App() {
               />
             </div>
           ) : (
-            <ShoppingView
-              note={shoppingTargetNote}
-              allNotes={notes.filter((n) => n.category === 'shopping' || (n.shoppingItemsCount || 0) > 0)}
-              onUpdateNote={handleUpdateNote}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-stone-500">Загрузка покупок...</div>}>
+              <ShoppingView
+                note={shoppingTargetNote}
+                allNotes={notes.filter((n) => n.category === 'shopping' || (n.shoppingItemsCount || 0) > 0)}
+                onUpdateNote={handleUpdateNote}
+              />
+            </Suspense>
           )
         )}
 
@@ -1598,42 +1628,46 @@ export default function App() {
               />
             </div>
           ) : (
-            <CalculatorView
-              notes={notes}
-              archivedBudgets={archivedBudgets}
-              globalAutoCalculate={globalAutoCalculate}
-              onToggleGlobalAutoCalculate={handleGlobalAutoCalculateChange}
-              onOpenNote={handleOpenNote}
-              onCreatePaymentNote={() => handleCreateNewNote('payment')}
-              onOpenArchive={() => setActiveTab('archive')}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-stone-500">Загрузка финансов...</div>}>
+              <CalculatorView
+                notes={notes}
+                archivedBudgets={archivedBudgets}
+                globalAutoCalculate={globalAutoCalculate}
+                onToggleGlobalAutoCalculate={handleGlobalAutoCalculateChange}
+                onOpenNote={handleOpenNote}
+                onCreatePaymentNote={() => handleCreateNewNote('payment')}
+                onOpenArchive={() => setActiveTab('archive')}
+              />
+            </Suspense>
           )
         )}
 
         {/* TAB 5: SYNC & GITHUB */}
         {activeTab === 'sync' && (
-          <SyncAndGitHubModal
-            syncStatus={syncStatus}
-            isOnline={isOnline}
-            notes={notes}
-            onImportNotes={(imported) => {
-              const sanitized = imported.map((n) =>
-                enrichNoteMetadata(
-                  { ...n, id: sanitizeCloudId(n.id), updatedAt: Date.now() },
-                  globalAutoCalculate
-                )
-              );
-              setNotes(sanitized);
-              saveNotes(sanitized);
-              sanitized.forEach((n) => syncNoteChange(n));
-            }}
-            onSignInGoogle={handleSignInGoogle}
-            onSignOut={handleSignOut}
-            onManualSync={handleManualSync}
-            onToggleAutoSync={handleToggleAutoSync}
-            onRenameDevice={handleRenameDevice}
-            onRemoveDevice={handleRemoveDevice}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-xs text-stone-500">Загрузка синхронизации...</div>}>
+            <SyncAndGitHubModal
+              syncStatus={syncStatus}
+              isOnline={isOnline}
+              notes={notes}
+              onImportNotes={(imported) => {
+                const sanitized = imported.map((n) =>
+                  enrichNoteMetadata(
+                    { ...n, id: sanitizeCloudId(n.id), updatedAt: Date.now() },
+                    globalAutoCalculate
+                  )
+                );
+                setNotes(sanitized);
+                saveNotes(sanitized);
+                sanitized.forEach((n) => syncNoteChange(n));
+              }}
+              onSignInGoogle={handleSignInGoogle}
+              onSignOut={handleSignOut}
+              onManualSync={handleManualSync}
+              onToggleAutoSync={handleToggleAutoSync}
+              onRenameDevice={handleRenameDevice}
+              onRemoveDevice={handleRemoveDevice}
+            />
+          </Suspense>
         )}
 
         {/* TAB 6: ARCHIVE OF PAST MONTHS & COMPLETED SHOPPING */}
@@ -1651,37 +1685,41 @@ export default function App() {
               />
             </div>
           ) : (
-            <ArchiveView
-              notes={notes}
-              archivedBudgets={archivedBudgets}
-              archivedShopping={archivedShopping}
-              onSaveArchivedBudgets={setArchivedBudgets}
-              onSaveArchivedShopping={setArchivedShopping}
-              onRestoreNote={handleRestoreNote}
-              onCloseCurrentMonth={handleCloseCurrentMonth}
-              onArchiveCompletedShoppingNotes={handleArchiveCompletedShoppingNotes}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-stone-500">Загрузка архива...</div>}>
+              <ArchiveView
+                notes={notes}
+                archivedBudgets={archivedBudgets}
+                archivedShopping={archivedShopping}
+                onSaveArchivedBudgets={setArchivedBudgets}
+                onSaveArchivedShopping={setArchivedShopping}
+                onRestoreNote={handleRestoreNote}
+                onCloseCurrentMonth={handleCloseCurrentMonth}
+                onArchiveCompletedShoppingNotes={handleArchiveCompletedShoppingNotes}
+              />
+            </Suspense>
           )
         )}
 
         {/* TAB 7: ABOUT APP (Информация о приложении, версия сборки, лицензия) */}
         {activeTab === 'about' && (
-          <AboutView
-            notes={notes}
-            timezoneMode={timezoneMode}
-            onTimezoneModeChange={(newMode) => {
-              setTimezoneMode(newMode);
-              saveTimezoneMode(newMode);
-            }}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onOpenChangelog={() => setIsChangelogOpen(true)}
-            onOpenSecurity={() => setIsSecurityModalOpen(true)}
-            onRestoreNotes={(importedNotes) => {
-              const enriched = importedNotes.map((n) => enrichNoteMetadata(n, globalAutoCalculate));
-              setNotes((prev) => [...enriched, ...prev]);
-              saveNotes([...enriched, ...notes]);
-            }}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-xs text-stone-500">Загрузка...</div>}>
+            <AboutView
+              notes={notes}
+              timezoneMode={timezoneMode}
+              onTimezoneModeChange={(newMode) => {
+                setTimezoneMode(newMode);
+                saveTimezoneMode(newMode);
+              }}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenChangelog={() => setIsChangelogOpen(true)}
+              onOpenSecurity={() => setIsSecurityModalOpen(true)}
+              onRestoreNotes={(importedNotes) => {
+                const enriched = importedNotes.map((n) => enrichNoteMetadata(n, globalAutoCalculate));
+                setNotes((prev) => [...enriched, ...prev]);
+                saveNotes([...enriched, ...notes]);
+              }}
+            />
+          </Suspense>
         )}
         </div>
         </div>
@@ -1690,20 +1728,22 @@ export default function App() {
 
       {/* Fullscreen Note Editor Modal / View */}
       {selectedNote && (
-        <NoteEditor
-          key={selectedNote.id}
-          note={selectedNote}
-          globalAutoCalculate={globalAutoCalculate}
-          autoStartDictation={autoStartDictation}
-          onUpdate={handleUpdateNote}
-          onDelete={handleDeleteNote}
-          onClose={() => {
-            setAutoStartDictation(false);
-            setSelectedNote(null);
-          }}
-          onOpenShopping={handleOpenShoppingFromNote}
-          onCreateVoiceNote={handleCreateVoiceNote}
-        />
+        <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 backdrop-blur-xs text-sm text-white">Загрузка редактора...</div>}>
+          <NoteEditor
+            key={selectedNote.id}
+            note={selectedNote}
+            globalAutoCalculate={globalAutoCalculate}
+            autoStartDictation={autoStartDictation}
+            onUpdate={handleUpdateNote}
+            onDelete={handleDeleteNote}
+            onClose={() => {
+              setAutoStartDictation(false);
+              setSelectedNote(null);
+            }}
+            onOpenShopping={handleOpenShoppingFromNote}
+            onCreateVoiceNote={handleCreateVoiceNote}
+          />
+        </Suspense>
       )}
 
       {/* Mobile Bottom Navigation Bar */}
@@ -1726,17 +1766,25 @@ export default function App() {
       />
 
       {/* Release Notes / Changelog Modal */}
-      <ChangelogModal
-        isOpen={isChangelogOpen}
-        onClose={() => setIsChangelogOpen(false)}
-      />
+      {isChangelogOpen && (
+        <Suspense fallback={null}>
+          <ChangelogModal
+            isOpen={isChangelogOpen}
+            onClose={() => setIsChangelogOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Everyday Quick Life Templates Modal */}
-      <QuickTemplatesModal
-        isOpen={isTemplatesOpen}
-        onClose={() => setIsTemplatesOpen(false)}
-        onApplyTemplate={handleApplyTemplate}
-      />
+      {isTemplatesOpen && (
+        <Suspense fallback={null}>
+          <QuickTemplatesModal
+            isOpen={isTemplatesOpen}
+            onClose={() => setIsTemplatesOpen(false)}
+            onApplyTemplate={handleApplyTemplate}
+          />
+        </Suspense>
+      )}
 
       {/* In-place Note Lock Screen Dialog */}
       {isLockScreenOpenForNote && pendingNoteToOpen && (
@@ -1764,44 +1812,54 @@ export default function App() {
       )}
 
       {/* Security and Passcode Settings Modal */}
-      <SecuritySettingsModal
-        isOpen={isSecurityModalOpen}
-        onClose={() => setIsSecurityModalOpen(false)}
-        config={securityConfig}
-        onUpdateConfig={(newCfg: SecurityConfig) => {
-          setSecurityConfig(newCfg);
-          saveSecurityConfig(newCfg);
-        }}
-        onLockNow={handleLockNow}
-        isCurrentlyUnlocked={isUnlocked}
-      />
+      {isSecurityModalOpen && (
+        <Suspense fallback={null}>
+          <SecuritySettingsModal
+            isOpen={isSecurityModalOpen}
+            onClose={() => setIsSecurityModalOpen(false)}
+            config={securityConfig}
+            onUpdateConfig={(newCfg: SecurityConfig) => {
+              setSecurityConfig(newCfg);
+              saveSecurityConfig(newCfg);
+            }}
+            onLockNow={handleLockNow}
+            isCurrentlyUnlocked={isUnlocked}
+          />
+        </Suspense>
+      )}
 
       {/* Application Settings Modal (Global Calc, Timezone, Backup, Security, Theme, etc.) */}
-      <AppSettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        notes={notes}
-        archivedBudgets={archivedBudgets}
-        archivedShopping={archivedShopping}
-        timezoneMode={timezoneMode}
-        onTimezoneModeChange={(newMode) => {
-          setTimezoneMode(newMode);
-          saveTimezoneMode(newMode);
-        }}
-        globalAutoCalculate={globalAutoCalculate}
-        onGlobalAutoCalculateChange={handleGlobalAutoCalculateChange}
-        onForceRecalculateAll={handleForceRecalculateAll}
-        onOpenSecurity={() => setIsSecurityModalOpen(true)}
-        onOpenChangelog={() => setIsChangelogOpen(true)}
-      />
+      {isSettingsOpen && (
+        <Suspense fallback={null}>
+          <AppSettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            notes={notes}
+            archivedBudgets={archivedBudgets}
+            archivedShopping={archivedShopping}
+            timezoneMode={timezoneMode}
+            onTimezoneModeChange={(newMode) => {
+              setTimezoneMode(newMode);
+              saveTimezoneMode(newMode);
+            }}
+            globalAutoCalculate={globalAutoCalculate}
+            onGlobalAutoCalculateChange={handleGlobalAutoCalculateChange}
+            onForceRecalculateAll={handleForceRecalculateAll}
+            onOpenSecurity={() => setIsSecurityModalOpen(true)}
+            onOpenChangelog={() => setIsChangelogOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {/* Social Media Share Modal from Cards */}
       {sharingNote && (
-        <ShareNoteModal
-          note={sharingNote}
-          isOpen={Boolean(sharingNote)}
-          onClose={() => setSharingNote(null)}
-        />
+        <Suspense fallback={null}>
+          <ShareNoteModal
+            note={sharingNote}
+            isOpen={Boolean(sharingNote)}
+            onClose={() => setSharingNote(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

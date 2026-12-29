@@ -3,7 +3,6 @@ import {
   APP_VERSION,
   APP_BUILD,
   APP_RELEASE_DATE,
-  RELEASES_HISTORY,
 } from '../version';
 import { AppLogo } from './AppLogo';
 import {

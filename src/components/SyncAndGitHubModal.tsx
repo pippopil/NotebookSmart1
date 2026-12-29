@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SyncStatus, Note } from '../types';
 import { getCurrentDeviceLabel } from '../services/firebase';
 import {
@@ -26,7 +26,7 @@ import {
   WifiOff,
   ShieldCheck,
 } from 'lucide-react';
-import { RELEASES_HISTORY, APP_VERSION } from '../version';
+import { APP_VERSION, loadReleasesHistory, type ReleaseNote } from '../version';
 import {
   buildMarkdownExportBundle,
   parseOpenExportManifest,
@@ -66,6 +66,25 @@ export const SyncAndGitHubModal: React.FC<SyncAndGitHubModalProps> = ({
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [modeBusy, setModeBusy] = useState<boolean>(false);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [releases, setReleases] = useState<ReleaseNote[]>([]);
+  const [releasesLoading, setReleasesLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (activeSubTab !== 'releases' || releases.length > 0) return;
+    let cancelled = false;
+    setReleasesLoading(true);
+    loadReleasesHistory()
+      .then((data) => {
+        if (!cancelled) setReleases(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setReleasesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSubTab, releases.length]);
 
   const isSignedIn = Boolean(syncStatus.userUid);
   const isAutoSync = syncStatus.autoSyncEnabled !== false;
@@ -707,7 +726,12 @@ jobs:
             </div>
 
             <div className="space-y-4">
-              {RELEASES_HISTORY.map((rel) => (
+              {releasesLoading && (
+                <div className="text-center py-6 text-xs text-stone-500 dark:text-stone-400">
+                  Загрузка истории релизов...
+                </div>
+              )}
+              {releases.map((rel) => (
                 <div
                   key={rel.version}
                   className={`p-4 rounded-2xl border transition ${

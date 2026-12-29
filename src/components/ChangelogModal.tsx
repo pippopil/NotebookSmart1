@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { APP_VERSION, APP_RELEASE_DATE, RELEASES_HISTORY } from '../version';
+import { APP_VERSION, APP_RELEASE_DATE, loadReleasesHistory, type ReleaseNote } from '../version';
 import { AppLogo } from './AppLogo';
 import {
   checkAndApplyAppUpdate,
@@ -29,6 +29,29 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [availableDownloadUrl, setAvailableDownloadUrl] = useState<string | null>(null);
   const [updateHasError, setUpdateHasError] = useState<boolean>(false);
+  const [releases, setReleases] = useState<ReleaseNote[]>([]);
+  const [releasesLoading, setReleasesLoading] = useState<boolean>(false);
+  const [releasesError, setReleasesError] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (!isOpen || releases.length > 0) return;
+    let cancelled = false;
+    setReleasesLoading(true);
+    setReleasesError(false);
+    loadReleasesHistory()
+      .then((data) => {
+        if (!cancelled) setReleases(data);
+      })
+      .catch(() => {
+        if (!cancelled) setReleasesError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setReleasesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, releases.length]);
 
   React.useEffect(() => {
     if (!isOpen) return;
@@ -133,7 +156,17 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ isOpen, onClose 
 
         {/* Scrollable List of Releases */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {RELEASES_HISTORY.map((rel) => {
+          {releasesLoading && (
+            <div className="text-center py-8 text-xs text-stone-500 dark:text-stone-400">
+              Загрузка истории обновлений...
+            </div>
+          )}
+          {releasesError && !releasesLoading && (
+            <div className="text-center py-8 text-xs text-amber-700 dark:text-amber-300">
+              Не удалось загрузить историю релизов. Откройте релизы на GitHub по кнопке ниже.
+            </div>
+          )}
+          {releases.map((rel) => {
             const isExpanded = expandedVersion === rel.version;
 
             return (
