@@ -11,9 +11,9 @@ export interface ReleaseNote {
   }[];
 }
 
-export const APP_VERSION = '2.0.6';
-export const APP_BUILD = 206;
-export const APP_RELEASE_DATE = '20 декабря 2026';
+export const APP_VERSION = '2.0.7';
+export const APP_BUILD = 207;
+export const APP_RELEASE_DATE = '29 декабря 2026';
 
 let cachedReleasesPromise: Promise<ReleaseNote[]> | null = null;
 
